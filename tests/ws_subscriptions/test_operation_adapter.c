@@ -68,7 +68,10 @@ static int adapter_create_caps(void(*fn)(void*),const char *n,unsigned stack,voi
 #undef heap_caps_calloc
 #undef xTaskCreate
 #undef xTaskCreateWithCaps
-struct ts_ssh_session_s {bool aborted;};
+struct ts_ssh_session_s {bool aborted;ts_ssh_config_t config;};
+static unsigned control_writes,control_signals,control_resizes,commands_submitted;
+static void (*stage_hook)(const char *);
+static void stage(const char *name){if(stage_hook)stage_hook(name);}
 struct ts_ssh_shell_s {bool active;};
 static unsigned aborts,variable_writes,session_destroys;
 static int remote_failure;
@@ -89,8 +92,8 @@ BaseType_t xTimerPendFunctionCall(void(*fn)(void*,uint32_t),void *arg,uint32_t v
  assert(timer_queued<16);timer_queue[timer_queued++]=(typeof(timer_queue[0])){fn,arg,v,NULL};return pdPASS;
 }
 static void timer_pump(void){while(timer_queued){typeof(timer_queue[0]) q=timer_queue[0];memmove(timer_queue,timer_queue+1,--timer_queued*sizeof(*timer_queue));if(q.deleted){free(q.deleted);host_timer=NULL;}else q.fn(q.arg,q.value);}}
-esp_err_t ts_ssh_session_create(const ts_ssh_config_t*c,ts_ssh_session_t *out){(void)c;if(remote_failure==1)return ESP_FAIL;*out=host_calloc(1,sizeof(**out));return *out?ESP_OK:ESP_ERR_NO_MEM;}
-esp_err_t ts_ssh_connect(ts_ssh_session_t s){(void)s;return remote_failure==2?ESP_FAIL:ESP_OK;}
+esp_err_t ts_ssh_session_create(const ts_ssh_config_t*c,ts_ssh_session_t *out){stage("create");if(remote_failure==1)return ESP_FAIL;*out=host_calloc(1,sizeof(**out));if(*out)(*out)->config=*c;return *out?ESP_OK:ESP_ERR_NO_MEM;}
+esp_err_t ts_ssh_connect(ts_ssh_session_t s){stage("connect");if(s->config.cancelled && s->config.cancelled(s->config.cancel_context))return ESP_ERR_TIMEOUT;stage("auth");return remote_failure==2?ESP_FAIL:ESP_OK;}
 const char *ts_ssh_get_error(ts_ssh_session_t s){(void)s;return "fake network error";}
 esp_err_t ts_ssh_disconnect(ts_ssh_session_t s){(void)s;return ESP_OK;}
 esp_err_t ts_ssh_session_destroy(ts_ssh_session_t s){session_destroys++;tracked_free(s);return ESP_OK;}
@@ -99,14 +102,14 @@ esp_err_t ts_ssh_shell_open(ts_ssh_session_t s,const ts_shell_config_t*c,ts_ssh_
 bool ts_ssh_shell_is_active(ts_ssh_shell_t s){return s&&s->active;}
 esp_err_t ts_ssh_shell_close(ts_ssh_shell_t s){tracked_free(s);return 0;}
 esp_err_t ts_ssh_shell_read(ts_ssh_shell_t s,char *b,size_t n,size_t *out){(void)b;(void)n;*out=0;s->active=false;return 0;}
-esp_err_t ts_ssh_shell_write(ts_ssh_shell_t s,const char *b,size_t n,size_t *out){(void)s;(void)b;(void)n;(void)out;return 0;}
-esp_err_t ts_ssh_shell_resize(ts_ssh_shell_t s,uint16_t w,uint16_t h){(void)s;(void)w;(void)h;return 0;}
-esp_err_t ts_ssh_shell_send_signal(ts_ssh_shell_t s,const char *signal){(void)s;(void)signal;return 0;}
+esp_err_t ts_ssh_shell_write(ts_ssh_shell_t s,const char *b,size_t n,size_t *out){(void)s;(void)b;(void)n;(void)out;control_writes++;return 0;}
+esp_err_t ts_ssh_shell_resize(ts_ssh_shell_t s,uint16_t w,uint16_t h){(void)s;(void)w;(void)h;control_resizes++;return 0;}
+esp_err_t ts_ssh_shell_send_signal(ts_ssh_shell_t s,const char *signal){(void)s;(void)signal;control_signals++;return 0;}
 esp_err_t ts_ssh_exec_stream(ts_ssh_session_t s,const char *command,ts_ssh_output_cb_t cb,void *arg,int *code){
- (void)command;if(remote_hook)remote_hook();if(remote_timeout && host_timer)host_timer->fn(host_timer);
- cb("value=42\n",9,false,arg);*code=0;return s->aborted?ESP_ERR_TIMEOUT:ESP_OK;
+ (void)command;stage("submit");if(s->config.cancelled && s->config.cancelled(s->config.cancel_context))return ESP_ERR_TIMEOUT;commands_submitted++;if(remote_hook)remote_hook();if(remote_timeout && host_timer)host_timer->fn(host_timer);
+ cb("value=42\n",9,false,arg);*code=0;return s->aborted || (s->config.cancelled && s->config.cancelled(s->config.cancel_context))?ESP_ERR_TIMEOUT:ESP_OK;
 }
-esp_err_t ts_keystore_load_private_key(const char *id,char **out,size_t *n){(void)id;(void)out;(void)n;return ESP_FAIL;}
+esp_err_t ts_keystore_load_private_key(const char *id,char **out,size_t *n){(void)id;stage("key");*out=host_strdup("fake-key");*n=9;return ESP_OK;}
 esp_err_t ts_variable_upsert(const ts_auto_variable_t *v){(void)v;variable_writes++;return 0;}
 esp_err_t ts_console_exec(const char *cmd,ts_cmd_result_t *result){(void)cmd;memset(result,0,sizeof(*result));return 0;}
 esp_err_t ts_console_clear_output_cb(void){return 0;}
@@ -165,7 +168,7 @@ static void stop_progress_shell(void){
 }
 static void operation_cross_tests(void){
     uint32_t id;ts_ws_op_stats_t ledger;
-    setup();connect_shell();unsigned dc=disconnecting_frames;handle_ssh_disconnect();shell_task.fn(shell_task.arg);finish_all();assert(disconnecting_frames==dc+1);
+    setup();connect_shell();unsigned dc=disconnecting_frames;incoming="{\"type\":\"ssh_disconnect\"}";reqs[1].method=1;current=(void*)3;assert(ws_handler(&reqs[1])==ESP_OK);current=(void*)1;incoming=NULL;shell_task.fn(shell_task.arg);finish_all();assert(disconnecting_frames==dc+1);
     setup();terminal_frames=output_frames=0;output_after_terminal=false;connect_shell();
     ssh_shell_context_t *ctx=shell_task.arg;paused_id=ts_ws_op_id(ctx->op);
     ts_ws_message_t *m=ts_ws_message_text("block",5);
