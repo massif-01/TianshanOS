@@ -13880,12 +13880,14 @@ async function deployKey() {
         if(data?.deployed!==true){requireApiSuccess(result,'ssh.copyid');throw pageFailure('result_unknown');}
         context.remoteDeployed=true;modal.querySelector('#deploy-password').value='';
         const registered=data.registered===true,target=`${user}@${host}:${port}`;
-        const summary=t(data.verified===true?'promptRepair.keyVerified':'promptRepair.keyUnverified',{id:keyId,target});
+        let summary;
+        if(registered)summary=t(data.verified===true?'promptRepair.keyVerified':'promptRepair.keyUnverified',{id:keyId,target});
+        else if(data.registered===false)summary=configText('hostNotSaved');
+        else summary=t('promptRepair.keyRegistrationUnconfirmed',{id:keyId,target});
         box.textContent=summary;
         if(data.registered===false){
-            box.insertAdjacentHTML('beforeend',`<p>${configText('hostNotSaved')}</p>`+failureNote({token:data.registration_error,write:true}));
+            box.insertAdjacentHTML('beforeend',`<p>${failureNote({token:data.registration_error,write:true})}</p>`);
         }
-        else if(!registered)box.textContent=t('promptRepair.keyRegistrationUnconfirmed',{id:keyId,target});
         let tone=registered&&data.verified===true?'success':'warning';
         // Acknowledged remote deployment is never replayed to refresh local rows.
         if(registered){++automationUiGeneration;automationLists.clear();}

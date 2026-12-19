@@ -91,7 +91,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Login failed: too many wrong attempts have locked this account for a while. Keep the device on and wait 5 minutes before trying again. Restarting begins a new cooldown.",
+      "text": "Sign-in failed: too many wrong attempts have locked this account for a while. Keep the device on and wait 5 minutes before trying again. Restarting begins a new cooldown.",
       "details": null
     }
   },
@@ -103,7 +103,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Login failed: the device cannot be reached. Check the network connection between this computer and the device.",
+      "text": "Sign-in failed: the device cannot be reached. Check the network connection between this computer and the device.",
       "details": null
     }
   },
@@ -115,7 +115,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Login failed: the username or password is wrong. Check them and try again.",
+      "text": "Sign-in failed: the username or password is wrong. Check them and try again.",
       "details": null
     }
   },

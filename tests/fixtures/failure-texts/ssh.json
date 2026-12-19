@@ -79,7 +79,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the login for user “root”. Check the username and that the password or key is correct.",
+      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
       "details": "Reason code: ssh_auth_failed\nAPI: ssh.revoke\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
     }
   },
@@ -199,7 +199,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the host rejected the login for user “root”. Check the username and that the password or key is correct.",
+      "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
       "details": "Reason code: ssh_auth_failed\nAPI: ssh.copyid\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
     }
   },
@@ -271,7 +271,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the public key could not be removed from the server. Try again later, or log in to that server and remove it by hand.",
+      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the public key could not be removed from the server. Try again later, or sign in to that server and remove it by hand.",
       "details": "Reason code: ssh_revoke_failed\nAPI: ssh.revoke\nOriginal text: exit status 1\nTime: <time>"
     }
   },
@@ -283,7 +283,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the login for user “root”. Check the username and that the password or key is correct.",
+      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
       "details": "Reason code: ssh_auth_failed\nAPI: ssh.revoke\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
     }
   },

@@ -91,7 +91,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to run command “Restart AGX” on “root@192.0.2.8:22”: the host rejected the login for user “root”. Check the username and that the password or key is correct.",
+      "text": "Failed to run command “Restart AGX” on “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
       "details": "Reason code: ssh_auth_failed\nAPI: ssh.exec_stream\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
     }
   },

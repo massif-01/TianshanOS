@@ -264,14 +264,18 @@ test('a closed deployment cannot fill or unlock a newly opened key deployment',a
   assert.equal(await page.locator('#deploy-btn').isDisabled(),false);
  });
 });
-test('deployment distinguishes a remote success from a local version conflict without replay',async()=>{
+for(const language of ['zh-CN','en-US'])for(const verified of [true,false])
+test(`${language}: deployment distinguishes a remote success from a local version conflict without replay (verified=${verified})`,async()=>{
  const d=fixture();
- await kit.withPage('zh-CN',call=>call.endpoint==='ssh/copyid'?{code:4,message:'host_registration_failed',data:{deployed:true,registered:false,verified:true,registration_error:'configuration_changed'}}:d.respond(call),async({page,calls})=>{
+ await kit.withPage(language,call=>call.endpoint==='ssh/copyid'?{code:4,message:'host_registration_failed',data:{deployed:true,registered:false,verified,registration_error:'configuration_changed'}}:d.respond(call),async({page,calls})=>{
   await page.evaluate(async()=>{await loadSecurityPage();await refreshSshHostsList();showDeployKeyModal('test-key');});
   await page.locator('#deploy-host').fill('192.0.2.8');await page.locator('#deploy-password').fill('synthetic');await page.locator('#deploy-btn').click();
   await page.locator('#deploy-result.warning').waitFor();
-  assert.match(await page.locator('#deploy-result').innerText(),/已部署/);assert.match(await page.locator('#deploy-result').innerText(),/没有保存/);
-  assert.doesNotMatch(await page.locator('#deploy-result').innerText(),/ESP_ERR|NVS|服务保护/);
+  for(const text of [await page.locator('#deploy-result').innerText(),await kit.toastText(page)]){
+   assert.match(text,language==='zh-CN'?/公钥已部署到远程主机，但未能保存连接/:/The public key was deployed, but the connection could not be saved/);
+   assert.match(text,language==='zh-CN'?/当前配置或保存位置已经改变/:/configuration|Refresh/);
+   assert.doesNotMatch(text,/连接已保存|The connection was saved|ESP_ERR|NVS|服务保护/);
+  }
   assert.equal(await page.locator('#deploy-btn').isDisabled(),true);assert.equal(await page.locator('#deploy-password').inputValue(),'');
   assert.equal(calls.filter(c=>c.endpoint==='ssh/copyid').length,1);
  });
