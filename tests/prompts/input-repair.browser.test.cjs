@@ -871,7 +871,7 @@ for (const [language, mode] of [['zh-CN','tti'], ['en-US','smart']]) {
             await chooseFanConfig(page, legacyFanConfig);
             const panel = page.locator('.fan-import-preview');
             await panel.waitFor();
-            assert.match(await panel.innerText(),language==='zh-CN'?/30\.5°C/:/30\.5 °C/);
+            assert.match(await panel.innerText(),/30\.5 °C/);
             assert.match(await panel.innerText(),/4200 ms/);
             assert.match(await panel.innerText(),/TTI/);
             await panel.locator('.sf button').first().click();

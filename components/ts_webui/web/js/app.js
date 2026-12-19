@@ -2426,8 +2426,8 @@ function fanOutputKnown(fan) {
     return fan.duty_valid !== false && Number.isFinite(fan.duty) && fan.duty >= 0 && fan.duty <= 100;
 }
 
-const temperatureUnit = () => isEnglish() ? ' °C' : '°C';
-const FAN_TEMPERATURE_UNKNOWN = '-- °C';
+const CELSIUS_SUFFIX = ' °C';
+const FAN_TEMPERATURE_UNKNOWN = '--' + CELSIUS_SUFFIX;
 const fanModeChanges = new Map();
 const fanSpeedWrites = new Map();
 const fanManualSubModes = new Map();
@@ -2507,7 +2507,7 @@ function setFanModeButtonsBusy(card, busy) {
 
 function fanCardTemperature(data) {
     return data.temp_valid === true && Number.isFinite(data.temperature)
-        ? `${data.temperature.toFixed(1)} °C` : FAN_TEMPERATURE_UNKNOWN;
+        ? `${data.temperature.toFixed(1)}${CELSIUS_SUFFIX}` : FAN_TEMPERATURE_UNKNOWN;
 }
 
 // 浏览器本地时间戳温度滑动窗口（过去 60s + 未来 45s 预测，零 ESP32 CPU/RAM/带宽增量）
@@ -2869,7 +2869,7 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
             `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="6.5" fill="#007aff" fill-opacity="0.14"/>` +
             `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="3.4" fill="#007aff" stroke="#fff" stroke-width="1.8"/>` +
             (typeof curEff === 'number' && Number.isFinite(curEff)
-                ? `<text x="${effLabelX.toFixed(1)}" y="${effLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="${effColor}" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curEff.toFixed(1)}${temperatureUnit()}</text>`
+                ? `<text x="${effLabelX.toFixed(1)}" y="${effLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="${effColor}" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curEff.toFixed(1)}${CELSIUS_SUFFIX}</text>`
                 : '');
     }
 
@@ -2915,7 +2915,7 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
             `<path class="fan-tti-pred-line" d="${futD}" fill="none" stroke="#ff9500" stroke-width="1.9" stroke-opacity="0.92" stroke-dasharray="4 3" stroke-linecap="round"/>` +
             `<circle cx="${futLast.x.toFixed(1)}" cy="${futLast.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
             `<circle cx="${futLast.x.toFixed(1)}" cy="${futLast.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
-            `<text x="${(futLast.x - 4).toFixed(1)}" y="${futLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${futLastVal.toFixed(1)}${temperatureUnit()}</text>`;
+            `<text x="${(futLast.x - 4).toFixed(1)}" y="${futLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${futLastVal.toFixed(1)}${CELSIUS_SUFFIX}</text>`;
     } else if (hasSmartPred && predSegs.length) {
         let predLastPt = null;
         let predFirstX = Infinity;
@@ -2942,7 +2942,7 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
             predHtml +=
                 `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
                 `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
-                `<text x="${(predLastPt.x - 4).toFixed(1)}" y="${labelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curPred.toFixed(1)}${temperatureUnit()}</text>`;
+                `<text x="${(predLastPt.x - 4).toFixed(1)}" y="${labelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curPred.toFixed(1)}${CELSIUS_SUFFIX}</text>`;
         }
     }
 
@@ -3352,7 +3352,7 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
 
     const isManualTemp = data?.temp_manual === true;
     const testTempBadge = (isManualTemp && typeof data?.temperature === 'number' && Number.isFinite(data.temperature))
-        ? `<button type="button" class="fan-test-pill" onclick="clearTestTemp()" title="${t('fan.clearTest')}">${t('fanPage.testTempActiveBadge')} ${data.temperature.toFixed(1)}${temperatureUnit()} ×</button>`
+        ? `<button type="button" class="fan-test-pill" onclick="clearTestTemp()" title="${t('fan.clearTest')}">${t('fanPage.testTempActiveBadge')} ${data.temperature.toFixed(1)}${CELSIUS_SUFFIX} ×</button>`
         : '';
 
     if (uiMode !== 'tti' || !ttiView.live) fanHorizonClock.delete(fan.id);
@@ -3598,7 +3598,7 @@ async function applyTestTemp() {
     const temp = parseFloat(input?.value);
 
     if (isNaN(temp) || temp < 0 || temp > 100) {
-        showToast((typeof t === 'function' ? t('fan.enterValidTemp') : '请输入有效温度 (0-100°C)'), 'warning');
+        showToast((typeof t === 'function' ? t('fan.enterValidTemp') : '请输入有效温度 (0-100 °C)'), 'warning');
         return;
     }
 
@@ -3607,7 +3607,7 @@ async function applyTestTemp() {
             const result = await api.call('temp.manual', { temperature: temp }, 'POST');
 
             if (result.code === 0) {
-                showToast((typeof t === 'function' ? t('fan.testTempSet', { temp }) : `测试温度已设置为 ${temp}°C`), 'success');
+                showToast((typeof t === 'function' ? t('fan.testTempSet', { temp }) : `测试温度已设置为 ${temp} °C`), 'success');
                 syncFanTestChip(temp);
                 await refreshFans();
             } else {
@@ -3939,10 +3939,10 @@ function formatTempSourceDisplay(state) {
         statusText = t('fanPage.boundVarCount', { count: s.bindCount });
         statusClass = 'state ok';
     }
-    let tempText = '--' + temperatureUnit();
+    let tempText = FAN_TEMPERATURE_UNKNOWN;
     let tempColor = '';
     if (typeof s.tempC === 'number') {
-        tempText = `${s.tempC.toFixed(1)}${temperatureUnit()}`;
+        tempText = `${s.tempC.toFixed(1)}${CELSIUS_SUFFIX}`;
         tempColor = s.tempWarn ? 'var(--warn)' : '';
     } else if (s.tempKind === 'stale') {
         tempText = t('fanPage.boundVarsStaleShort');
@@ -3954,7 +3954,7 @@ function formatTempSourceDisplay(state) {
         tempText = t('fanPage.boundVarsInvalidShort');
         tempColor = 'var(--warn)';
     } else if (s.tempKind === 'error') {
-        tempText = '??' + temperatureUnit();
+        tempText = '??' + CELSIUS_SUFFIX;
         tempColor = 'var(--bad)';
     }
     return { tempText, tempColor, statusText, statusClass };
@@ -4535,7 +4535,7 @@ async function applyFanSettings() {
             return;
         }
         if (limitsFields.has('hysteresis') && (!Number.isFinite(rawHyst) || rawHyst < 0 || rawHyst > 20)) {
-            showToast(typeof t === 'function' ? t('fanPage.hysteresisRangeError') : '温度迟滞必须在 0-20°C 范围内', 'error');
+            showToast(typeof t === 'function' ? t('fanPage.hysteresisRangeError') : '温度迟滞必须在 0-20 °C 范围内', 'error');
             return;
         }
         if (limitsFields.has('min_interval') && (!Number.isInteger(rawInt) || rawInt < 100 || rawInt > 60000)) {
@@ -4761,7 +4761,7 @@ function buildVarSelectOptions(selectedName) {
     const renderOption = (v) => {
         const name = v.name || '';
         const safeName = typeof escapeHtml === 'function' ? escapeHtml(name) : name;
-        const valueText = typeof v.value === 'number' ? ` (${v.value.toFixed(1)}${temperatureUnit()})` : '';
+        const valueText = typeof v.value === 'number' ? ` (${v.value.toFixed(1)}${CELSIUS_SUFFIX})` : '';
         const sel = name === selectedName ? 'selected' : '';
         return `<option value="${safeName}" ${sel}>${safeName}${valueText}</option>`;
     };
@@ -4978,7 +4978,7 @@ function drawCurvePreview() {
         ctx.beginPath(); ctx.moveTo(x, pad.top); ctx.lineTo(x, pad.top + ph); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + pw, y); ctx.stroke();
         ctx.textAlign = 'center';
-        ctx.fillText(v + temperatureUnit(), px(v), H - 8);
+        ctx.fillText(v + CELSIUS_SUFFIX, px(v), H - 8);
         ctx.textAlign = 'right';
         ctx.fillText(v + '%', pad.left - 8, py(v) + 4);
     }
@@ -5074,7 +5074,7 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
             const tempEl = owner.modal.querySelector('#fan-curve-temp-current');
             if (tempEl) {
                 const temp = data.temperature_c?.toFixed(1) || '--';
-                tempEl.textContent = `${temp}${temperatureUnit()}`;
+                tempEl.textContent = `${temp}${CELSIUS_SUFFIX}`;
                 tempEl.style.color = data.valid ? '' : 'var(--warn)';
             }
         }
@@ -5084,7 +5084,7 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
         nextState.tempKind = 'error';
         const tempEl = owner.modal.querySelector('#fan-curve-temp-current');
         if (tempEl) {
-            tempEl.textContent = '??' + temperatureUnit();
+            tempEl.textContent = '??' + CELSIUS_SUFFIX;
             tempEl.style.color = 'var(--bad)';
         }
     }
@@ -5380,12 +5380,12 @@ async function writeFanConfigBackup(fanId) {
 
 function previewFanImport(owner, file, current) {
     const values = fanConfigValues(file);
-    const node = p => p ? `${p.temp}${temperatureUnit()} → ${p.duty}%` : '—';
+    const node = p => p ? `${p.temp}${CELSIUS_SUFFIX} → ${p.duty}%` : '—';
     const compare = (name, before, after) =>
         `<tr><th scope="row">${name}</th><td>${before}</td><td>${after}</td></tr>`;
     const settings = [
         ['minSpeed', 'min_duty', '%'], ['maxSpeed', 'max_duty', '%'],
-        ['tempDiff', 'hysteresis', temperatureUnit()], ['minIntervalShort', 'min_interval', ' ms']
+        ['tempDiff', 'hysteresis', CELSIUS_SUFFIX], ['minIntervalShort', 'min_interval', ' ms']
     ].map(([label, key, suffix]) => compare(t('fanPage.' + label), current[key] + suffix, values[key] + suffix));
     const points = Array.from({length: Math.max(current.curve.length, values.curve.length)}, (_, i) =>
         compare(t('fanPage.nodeN', {n: i + 1}), node(current.curve[i]), node(values.curve[i])));

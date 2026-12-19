@@ -1789,7 +1789,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         tempSourceHelpLabel: 'How temperature sources and weights work',
         tempSourceHelpTitle: 'Weighted average temperature',
         tempSourceHelpBody: "RM-01 cools both computers in a shared thermal chamber. Choose the chip temperature readings that control the fan. If you link more than one reading, the fan uses their weighted average.",
-        tempSourceHelpExample: 'For example, a GPU at 60 °C with a weight of 0.7 and a CPU at 40 °C with a weight of 0.3 give a control temperature of 54 °C.',
+        tempSourceHelpExample: 'For example, a GPU at 60\u00a0°C with a weight of 0.7 and a CPU at 40\u00a0°C with a weight of 0.3 give a control temperature of 54\u00a0°C.',
         tempSourceHelpFoot: 'For a single source, use a weight of 1.0. For multiple sources, the weights should add up to 1.0. Select Save settings to apply your changes.',
         incompleteVarBinding: 'Choose a variable for each row or remove the empty rows.',
         invalidWeightError: 'Enter a weight from 0 to 1.',

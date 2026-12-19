@@ -819,6 +819,7 @@ for (const language of ['zh-CN','en-US']) {
             const helpModal=page.locator('#fan-temp-help-modal');
             assert.equal(await helpModal.count(),1);
             assert.equal(await helpModal.getAttribute('role'),'dialog');
+            assert.match(await helpModal.locator('.fan-help-example').innerText(),/60\u00a0°C.*40\u00a0°C.*54(?:\.0)?\u00a0°C/);
             assert.equal(await helpModal.getAttribute('aria-modal'),'true');
             assert.equal(await helpModal.getAttribute('aria-labelledby'),'fan-temp-help-title');
             assert.equal(await page.locator('#fan-temp-help-title').count(),1);
@@ -866,7 +867,7 @@ for (const language of ['zh-CN','en-US']) {
                 assert.deepEqual(await page.evaluate(()=>fanConfirmedBindings),[{name:'current',weight:1}]);
                 assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'current');
                 assert.deepEqual(await page.evaluate(()=>availableTempVars.map(v=>v.name)),['current']);
-                assert.equal(await page.locator('#fan-curve-temp-current').innerText(),'77.0°C');
+                assert.equal(await page.locator('#fan-curve-temp-current').innerText(),'77.0 °C');
                 assert.equal(await page.locator('#temp-source-hint').innerText(),'');
                 assert.equal(await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isEnabled(),true);
                 assert.equal(await page.locator('#fan-settings-save-btn').isEnabled(),true);
