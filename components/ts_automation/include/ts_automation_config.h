@@ -8,7 +8,7 @@ extern "C" {
 typedef enum { TS_AUTO_CONFIG_SD, TS_AUTO_CONFIG_INTERNAL } ts_auto_config_source_t;
 typedef struct ts_auto_config_view ts_auto_config_view_t;
 typedef struct {
-    bool loaded, enabled, paused, uncertain;
+    bool loaded, enabled, paused, uncertain, maintenance_locked;
     bool configured, sd_available, internal_exists, internal_valid;
     bool comparison_known, backup_matches, awaiting_sd_choice;
     uint32_t internal_saved_at;
@@ -60,7 +60,6 @@ uint64_t ts_auto_config_host_instance(const char *id);
 bool ts_auto_config_template_current(uint64_t instance);
 bool ts_auto_config_command_current(const char *id, uint64_t instance);
 const ts_auto_document_t *ts_auto_config_definitions(const ts_auto_config_view_t *view);
-bool ts_auto_manual_blocked(const char *group, const char *id);
 const cJSON *ts_auto_config_json(const ts_auto_config_view_t *view);
 void ts_auto_config_rule_status(const ts_auto_config_view_t *view, const ts_auto_config_status_t *status,
                                 const char *id, cJSON *out);

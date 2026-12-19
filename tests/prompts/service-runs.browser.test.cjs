@@ -3,6 +3,20 @@ const fs=require('node:fs'),path=require('node:path');
 const kit=require('./pagekit.cjs'),{serviceFixture,OLD,NEW,START}=require('./service-runs-fixture.cjs');
 kit.install();
 const row=(page,id)=>page.locator(`#service-runs-body [data-run="${id}"]`);
+for(const lang of ['zh-CN','en-US'])test(lang+': locked service history is local and read-only',async()=>{
+ const d=serviceFixture();
+ Object.assign(d.state.runs.get(OLD),{state:'running',confirmed_ms:4200});
+ await kit.withPage(lang,call=>{
+  const reply=d.respond(call);
+  if(call.endpoint==='automation/services/list')reply.data.maintenance_locked=true;
+  return reply;
+ },async({page})=>{
+  await page.evaluate(()=>showServiceRuns());
+  for(const op of ['verify','stop']) assert(await row(page,OLD).locator('[data-run-action="'+op+'"]').isDisabled());
+  assert.match(await row(page,OLD).innerText(),lang==='zh-CN'?/上次确认/:/Last confirmed/i);
+  assert.equal(d.state.controls.length,0);
+ });
+});
 for(const lang of ['zh-CN','en-US'])test(`${lang}: runs survive deleted definitions and same-ID replacement`,async()=>{
  const d=serviceFixture();
  await kit.withPage(lang,d.respond,async({page,calls})=>{

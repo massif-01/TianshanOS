@@ -55,6 +55,7 @@ async function configurationResult(result) {
     const data = result?.data;
     if (!data?.active_version) return;
     const changedSource = data.source && automationConfigStatus && automationConfigStatus.source !== data.source;
+    if (typeof data.maintenance_locked==='boolean') maintenanceLocked=data.maintenance_locked;
     if (data.source) automationConfigStatus = data;
     if (data.saved || changedSource) { ++automationUiGeneration; automationLists.clear(); }
     renderConfigurationSummary();
@@ -69,6 +70,7 @@ function renderConfigurationSummary() {
     const problem = d.awaiting_sd_choice || noCard;
     const dot = problem ? 'warn' : (d.loaded && sd ? 'ok' : '');
     const parts = [[configText(!d.loaded ? 'notLoaded' : sd ? 'usingSd' : 'usingInternal'), false]];
+    if (maintenanceLocked) parts.push([configText('readOnly'), true]);
     if (d.paused) parts.push([configText('paused'), false]);
     if (d.awaiting_sd_choice) parts.push([configText('cardChoice'), true]);
     if (noCard) parts.push([configText('resourcesUnavailable'), true]);
@@ -189,7 +191,7 @@ function renderAutomationConfig(modal, d) {
     const backup = !d.internal_exists ? configText('noBackup') : !d.internal_valid ? configText('backupUnreadable') :
         !d.comparison_known ? configText('comparisonUnknown') : configText(d.backup_matches ? 'backupCurrent' : 'backupBehind');
     const icons = {backup: 'ri-save-line', restore_internal: 'ri-download-line', check: 'ri-refresh-line', disable: 'ri-stop-circle-line', enable: 'ri-play-line'};
-    const button = (operation, label, disabled = false) => `<button type="button" class="btn sm" data-config-operation="${operation}"${disabled ? ' disabled' : ''}>${icons[operation] ? `<svg class="i" aria-hidden="true"><use href="#${icons[operation]}"/></svg>` : ''}${configText(label)}</button>`;
+    const button = (operation, label, disabled = false) => `<button type="button" class="btn sm" data-config-operation="${operation}"${disabled || (maintenanceLocked && operation!=='check') ? ' disabled' : ''}>${icons[operation] ? `<svg class="i" aria-hidden="true"><use href="#${icons[operation]}"/></svg>` : ''}${configText(label)}</button>`;
     const operationRow = (title, note, operation, label, disabled = false) =>
         `<div class="config-operation"><div><h3>${configText(title)}</h3><p class="t-note">${configText(note)}</p></div>${button(operation, label, disabled)}</div>`;
     modal.querySelector('#automation-config-body').innerHTML =
@@ -435,7 +437,7 @@ async function refreshUserVariables() {
         recordConfigurationList('variables', result.data, variables);
         body.innerHTML = variables.length ? variables.map(variable => row(escapeHtml(variable.name),
             `<span class="mono" style="overflow-wrap:anywhere">${escapeHtml(JSON.stringify(variable.value))}</span>` +
-            icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteUserVariable', variable.name), 'dg'))).join('') : `<p class="t-note" style="padding:16px">${configText('noUserVariables')}</p>`;
+            icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteUserVariable', variable.name), 'dg', maintenanceLocked))).join('') : `<p class="t-note" style="padding:16px">${configText('noUserVariables')}</p>`;
     } catch (error) {if (current() && body.isConnected) body.innerHTML = failureNote({error, write: false});}
 }
 function deleteUserVariable(name) {
@@ -7139,6 +7141,11 @@ function serviceLampState(run) {
     return {key:run.state||'unknown',tone};
 }
 function renderServiceLamps() {
+    document.querySelectorAll('.quick-action-card:has([data-service-commands]) [data-quick-action]').forEach(button=>{
+        button.disabled=maintenanceLocked;
+    });
+    if (!serviceStartInFlight.size && currentNohupInfo?.runId)
+        document.querySelectorAll('#nohup-actions button').forEach(button=>button.disabled=maintenanceLocked);
     document.querySelectorAll('[data-service-commands]').forEach(element=>{
         const ids=[...new Set(JSON.parse(element.dataset.serviceCommands))];
         const runs=ids.map(id=>[...serviceRuns.values()].find(run=>run.current===true&&run.command_id===id));
@@ -7179,6 +7186,7 @@ function renderServiceRuns() {
         body.innerHTML=`<p class="t-note runs-intro">${serviceRunText('explanation')}</p><p class="t-note" data-runs-empty>${serviceRunText('empty')}</p><div class="runs-list" data-runs-rows></div>`;
         body._rows=new Map();
     }
+    body.querySelector('.runs-intro').textContent=serviceRunText(maintenanceLocked?'lockedHistory':'explanation');
     const runs=[...serviceRuns.values()].filter(run=>!body._filter||body._filter(run));
     body.querySelector('[data-runs-empty]').hidden=runs.length>0;
     for (const [id,row] of body._rows) if (!runs.some(run=>run.run_id===id)) {row.remove();body._rows.delete(id);}
@@ -7204,7 +7212,7 @@ function renderServiceRuns() {
         row.querySelector('[data-run-time]').textContent=run.confirmed_ms?serviceRunText('checkedAt',{seconds:Math.floor(run.confirmed_ms/1000)}):serviceRunText('unverifiedHint');
         row.querySelector('[data-run-error]').innerHTML=run.operation_reason?failureNote({token:run.operation_reason,params:{user:run.username},write:false}):'';
         const busy=serviceVerifyInFlight.has(run.run_id)||serviceStopInFlight.has(run.run_id)||['queued','executing'].includes(run.operation_phase);
-        row.querySelectorAll('[data-run-action]').forEach(button=>button.disabled=busy&&button.dataset.runAction!=='log');
+        row.querySelectorAll('[data-run-action]').forEach(button=>button.disabled=maintenanceLocked || (busy && button.dataset.runAction!=='log'));
     }
 }
 async function showQuickActionLogs(ruleId, commandIds) {
@@ -7261,6 +7269,7 @@ function refreshServiceStates() {
         try {
             const result = requireApiSuccess(await api.call('automation.services.list',{}, 'GET'),'automation.services.list');
             if (!read.current() || serviceStatusRead !== read) return;
+            if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             const records = new Map();
             for (const run of result.data.items || []) {
                 if (versions.get(run.run_id) !== serviceStateVersions.get(run.run_id)) {
@@ -7412,7 +7421,10 @@ window.stopSystemPageTimers = function() {
  * @param {string} ruleId - 规则 ID
  */
 // Local definition availability; backend admission checks independent runs.
-function quickActionBlockReason(card) {return card.dataset.allowed === 'true' ? '' : card.dataset.block || 'rule_details_unavailable';}
+function quickActionBlockReason(card) {
+    if (maintenanceLocked && card.querySelector('[data-service-commands]')) return 'no_permission';
+    return card.dataset.allowed === 'true' ? '' : card.dataset.block || 'rule_details_unavailable';
+}
 async function triggerQuickAction(ruleId) {
     const card = document.getElementById(`quick-action-${ruleId}`);
     if (!card) {
@@ -10556,6 +10568,7 @@ async function loadSshCommands() {
         const result = await api.call('ssh.commands.list', {}, 'GET');
         if (!pageCurrent()) return;
         if (result && result.data && result.data.commands) {
+            if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             recordConfigurationList('commands', result.data, result.data.commands);
             // 按 host_id 组织
             sshCommands = {};
@@ -10722,7 +10735,7 @@ async function loadCommandsPage() {
                     <span class="btn-group sm">
                         <button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button>
                     </span>
-                    <button class="btn sm" onclick="showAddCommandModal()"><svg class="i"><use href="#ri-add-line"/></svg><span data-i18n="ssh.newCommand">${t('ssh.newCommand')}</span></button>
+                    <button class="btn sm" ${maintenanceLocked ? "disabled" : ""} onclick="showAddCommandModal()"><svg class="i"><use href="#ri-add-line"/></svg><span data-i18n="ssh.newCommand">${t('ssh.newCommand')}</span></button>
                 </div>
             </div>
             <div id="host-selector" class="host-selector">
@@ -11004,10 +11017,10 @@ function refreshCommandsList() {
         const serviceActions = cmd.nohup ? icoBtn('ri-server-line',serviceRunText('title'),'showServiceRuns()') : '';
         const varBtn = cmd.varName ? `<button class="btn icon sm cmd-variables" data-variable="${escapeHtml(cmd.varName)}" title="${escapeHtml(t('promptRepair.viewVariables', {name: cmd.varName}))}" aria-label="${escapeHtml(t('promptRepair.viewVariables', {name: cmd.varName}))}"><svg class="i"><use href="#ri-bar-chart-line"/></svg></button>` : '';
         const runTitle = isOrphan ? t('ssh.hostNotExistCannotExec') : cmd.enabled === false ? t('common.disabled') : t('common.run');
-        const runBtn = `<button class="btn icon sm btn-exec" onclick="executeCommand(${idx})" title="${runTitle}" aria-label="${runTitle}" ${isOrphan || cmd.enabled === false ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>`;
+        const runBtn = `<button class="btn icon sm btn-exec" onclick="executeCommand(${idx})" title="${runTitle}" aria-label="${runTitle}" ${maintenanceLocked || isOrphan || cmd.enabled === false ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>`;
         const execBtns = [runBtn, serviceActions, varBtn].filter(Boolean);
         const execGroupHtml = execBtns.length > 1 ? `<span class="btn-group sm">${execBtns.join('')}</span>` : execBtns.join('');
-        const mgmtGroupHtml = `<span class="btn-group sm">${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`)}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg')}</span>`;
+        const mgmtGroupHtml = `<span class="btn-group sm">${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`, "", maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg', maintenanceLocked)}</span>`;
         const cleanCmd = String(cmd.command || '').trim();
         
         return `
@@ -11704,7 +11717,7 @@ async function executeManagedService(cmd, resultPre, host) {
         if (ownsExecDisplay(owner)) resultPre.textContent += '\n'+failureText({op:'service.start',params:{name:cmd.name,user:owner.user || ''},error,endpoint:'ssh.services.start',write:true});
     } finally {
         serviceStartInFlight.delete(key);
-        if(ownsExecDisplay(owner)&&currentNohupInfo.runId)controls.forEach(button=>button.disabled=false);
+        if(ownsExecDisplay(owner)&&currentNohupInfo.runId)controls.forEach(button=>button.disabled=maintenanceLocked);
     }
 }
 
@@ -12249,6 +12262,7 @@ function securityFailure(error, operation, fallback, host) {
     else if (reason==='lock_update_failed') message=host?'lockFirst':'lockSave';
     else if (reason==='storage_failed') message='certSave';
     else if (reason==='no_memory') message='limited';
+    else if (reason==='certificate_usage') message='certUsage';
     else if (reason==='invalid_certificate') message=operation==='uploadAction'?'certInvalid':'certGenerate';
     else if (status===403) {
         if (operation==='unlockAction' && api.isRoot() && reason==='no_permission') message='wrong';
@@ -16933,7 +16947,7 @@ async function loadAutomationPage() {
                         <button type="button" id="auto-btn-start" class="btn sm pw ok" onclick="automationControl('start')"><svg class="i"><use href="#ri-play-line"/></svg>${t('common.start')}</button>
                         <button type="button" id="auto-btn-stop" class="btn sm pw" onclick="automationControl('stop')"><svg class="i"><use href="#ri-stop-line"/></svg>${t('common.stop')}</button>
                         <button type="button" id="auto-btn-pause" class="btn sm" onclick="automationControl('pause')"><svg class="i"><use href="#ri-pause-line"/></svg>${t('common.pause')}</button>
-                        <button type="button" id="auto-btn-reload" class="btn sm icon reveal" onclick="automationControl('reload')" aria-label="${t('common.reload')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.reload'))}</button>
+                        <button type="button" id="auto-btn-reload" data-auto-write class="btn sm icon reveal" onclick="automationControl('reload')" aria-label="${t('common.reload')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.reload'))}</button>
                     </span>
                 </div>
                 <div class="acts">
@@ -16957,7 +16971,7 @@ async function loadAutomationPage() {
                         <span class="btn-group sm">
                             <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshSources()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                         </span>
-                        <button class="btn sm" onclick="showAddSourceModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
+                        <button class="btn sm" data-auto-write onclick="showAddSourceModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
                 </div>
                 <div class="card automation-table automation-table-six" style="padding:0" id="sources-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -16970,7 +16984,7 @@ async function loadAutomationPage() {
                         <span class="btn-group sm">
                             <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshRules()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                         </span>
-                        <button class="btn sm" onclick="showAddRuleModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
+                        <button class="btn sm" data-auto-write onclick="showAddRuleModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
                 </div>
                 <div class="card automation-table" style="padding:0" id="rules-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -16983,7 +16997,7 @@ async function loadAutomationPage() {
                         <span class="btn-group sm">
                             <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshActions()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                         </span>
-                        <button class="btn sm" onclick="showAddActionModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
+                        <button class="btn sm" data-auto-write onclick="showAddActionModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
                 </div>
                 <div class="card automation-table automation-table-six" style="padding:0" id="actions-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -16991,15 +17005,18 @@ async function loadAutomationPage() {
         </div>
     `;
     
-    // 加载所有数据（忽略单个失败，允许部分加载）
-    await Promise.allSettled([
-        refreshConfigurationStatus(),
-        refreshAutomationStatus(),
-        refreshRules(),
-        refreshSources(),
-        refreshActions()
-    ]);
-    if (!pageCurrent()) return;
+    const refresh = async () => {
+        await refreshConfigurationStatus().catch(error=>reportFailure({error,endpoint:'automation.config.status',write:false}));
+        if (!pageCurrent()) return;
+        content.querySelectorAll('[data-auto-write]').forEach(button=>button.disabled=maintenanceLocked);
+        await Promise.allSettled([refreshAutomationStatus(),refreshRules(),refreshSources(),refreshActions()]);
+    };
+    if (typeof subscriptionManager!=='undefined' && subscriptionManager && router.navigation) {
+        const manager=subscriptionManager;
+        manager.subscribe('security.lock',refresh);
+        router.navigation.onDispose(()=>manager.unsubscribe('security.lock',refresh));
+    }
+    await refresh();
 }
 
 /**
@@ -17017,7 +17034,7 @@ async function refreshAutomationStatus() {
             const d = result.data;
             const stateClass = d.state === 'running' ? 'ok' : d.state === 'paused' ? 'warn' : '';
             const stateText = t(d.state === 'running' ? 'automationPage.stateRunning' : d.state === 'paused' ? 'automationPage.statePaused' : 'automationPage.stateStopped');
-            const setDis = (id, dis) => { const el = document.getElementById(id); if (el) el.disabled = dis; };
+            const setDis = (id, dis) => { const el = document.getElementById(id); if (el) el.disabled = maintenanceLocked || dis; };
             setDis('auto-btn-start', d.state === 'running');
             setDis('auto-btn-stop', d.state !== 'running' && d.state !== 'paused');
             setDis('auto-btn-pause', d.state !== 'running');
@@ -17081,7 +17098,7 @@ async function refreshRules() {
             ruleNames.clear();
             for (const r of rules) ruleNames.set(r.id, r.name || r.id);
             if (rules.length === 0) {
-                container.innerHTML = '<div class="empty"><p class="t-note">' + t('automationPage.noRules') + '</p></div>';
+                container.innerHTML = '<div class="empty"><p class="t-note">' + (maintenanceLocked ? configText('emptyReadOnly') : t('automationPage.noRules')) + '</p></div>';
                 return;
             }
             
@@ -17099,11 +17116,11 @@ async function refreshRules() {
                     <div class="tr">
                         <div><span class="table-clip mono" title="${escapeHtml(r.id)}">${escapeHtml(r.id)}</span></div>
                         <div><div class="automation-name"><span class="table-clip" title="${escapeHtml(r.name || r.id)}">${escapeHtml(r.name || r.id)}</span>${r.manual_trigger ? `<span class="tag">${t('common.manual')}</span>` : ''}</div><p class="t-note" data-rule-start-status="${escapeHtml(r.id)}" aria-live="polite" style="margin:12px 0 0;line-height:1.5" ${r.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(r.automatic_start))}</p></div>
-                        <div class="automation-switch-cell"><button class="switch ${r.enabled ? 'on' : ''}" role="switch" aria-checked="${!!r.enabled}" aria-label="${escapeHtml(label)}" title="${escapeHtml(action)}" onclick="${handler('toggleRule', r.id, !r.enabled)}"></button></div>
+                        <div class="automation-switch-cell"><button ${maintenanceLocked ? "disabled" : ""} class="switch ${r.enabled ? 'on' : ''}" role="switch" aria-checked="${!!r.enabled}" aria-label="${escapeHtml(label)}" title="${escapeHtml(action)}" onclick="${handler('toggleRule', r.id, !r.enabled)}"></button></div>
                         <div>${r.conditions_count || 0}</div>
                         <div>${r.actions_count || 0}</div>
                         <div>${r.trigger_count || 0}</div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg')}</span></div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg', maintenanceLocked)}</span></div>
                     </div>`;
                 }).join('')}
             `);
@@ -17179,7 +17196,7 @@ async function refreshSources() {
             sourceNames.clear();
             for (const s of sources) sourceNames.set(s.id, s.label || s.id);
             if (sources.length === 0) {
-                container.innerHTML = '<div class="empty"><p class="t-note">' + t('automationPage.noSources') + '</p></div>';
+                container.innerHTML = '<div class="empty"><p class="t-note">' + (maintenanceLocked ? configText('emptyReadOnly') : t('automationPage.noSources')) + '</p></div>';
                 return;
             }
             
@@ -17196,9 +17213,9 @@ async function refreshSources() {
                         <div><span class="table-clip mono" title="${escapeHtml(s.id)}">${escapeHtml(s.id)}</span></div>
                         <div><span class="table-clip" title="${escapeHtml(s.label || s.id)}">${escapeHtml(s.label || s.id)}</span></div>
                         <div>${escapeHtml(isEnglish() ? sourceTypeLabel(s.type) : s.type || 'unknown')}</div>
-                        <div class="automation-switch-cell"><button class="switch ${s.enabled ? 'on' : ''}" role="switch" aria-checked="${!!s.enabled}" aria-label="${escapeHtml(label)}" title="${escapeHtml(action)}" onclick="${configurationHandler('toggleSource', s.id, !s.enabled)}"></button></div>
+                        <div class="automation-switch-cell"><button ${maintenanceLocked ? "disabled" : ""} class="switch ${s.enabled ? 'on' : ''}" role="switch" aria-checked="${!!s.enabled}" aria-label="${escapeHtml(label)}" title="${escapeHtml(action)}" onclick="${configurationHandler('toggleSource', s.id, !s.enabled)}"></button></div>
                         <div>${s.poll_interval_ms ? (s.poll_interval_ms / 1000) + ' ' + t('time.seconds') : '-'}</div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-eye-line', t('automation.viewVariables'), configurationHandler('showSourceVariables', s.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editSource', s.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteSource', s.id), 'dg')}</span></div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-eye-line', t('automation.viewVariables'), configurationHandler('showSourceVariables', s.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editSource', s.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteSource', s.id), 'dg', maintenanceLocked)}</span></div>
                     </div>`;
                 }).join('')}
             `);
@@ -17297,7 +17314,7 @@ async function refreshActions() {
         for (const a of actions) actionNames.set(a.id, a.name || a.id);
 
         if (actions.length === 0) {
-            container.innerHTML = '<div class="empty"><p class="t-note">' + t('automationPage.noActions') + '</p></div>';
+            container.innerHTML = '<div class="empty"><p class="t-note">' + (maintenanceLocked ? configText('emptyReadOnly') : t('automationPage.noActions')) + '</p></div>';
         } else {
             const cols = 'var(--automation-columns)';
             container.innerHTML = gridTable(cols, `
@@ -17311,7 +17328,7 @@ async function refreshActions() {
                         <div>${getActionTypeLabel(a.type)}</div>
                         <div>${a.async ? t('automation.asyncAction') : t('automationPage.syncMode')}</div>
                         <div><span class="table-clip" title="${escapeHtml(a.description || '')}">${escapeHtml(a.description || '-')}</span></div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('common.test'), configurationHandler('testAction', a.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editAction', a.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteAction', a.id), 'dg')}</span></div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('common.test'), configurationHandler('testAction', a.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editAction', a.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteAction', a.id), 'dg', maintenanceLocked)}</span></div>
                     </div>
                 `).join('')}
             `);

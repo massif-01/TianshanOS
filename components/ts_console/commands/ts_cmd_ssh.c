@@ -1554,15 +1554,11 @@ static int ssh_cmd_handler(int argc, char **argv)
 {
     /* 解析参数 */
     int nerrors = arg_parse(argc, argv, (void **)&s_ssh_args);
-    if (ts_maintenance_locked() &&
-        (!ts_console_is_scheduled_ssh() || nerrors ||
-         (!s_ssh_args.exec->count && !s_ssh_args.test->count) ||
-         s_ssh_args.shell->count || s_ssh_args.forward->count ||
-         s_ssh_args.keygen->count || s_ssh_args.copyid->count || s_ssh_args.revoke->count)) {
+    if (ts_maintenance_locked()) {
         printf("Maintenance locked\n");
         return 1;
     }
-    
+
     /* 显示帮助 */
     if (s_ssh_args.help->count > 0) {
         ts_console_printf("\n%s\n\n", TS_STR(TS_STR_SSH_HELP_USAGE));

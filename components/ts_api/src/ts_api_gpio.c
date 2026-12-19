@@ -6,7 +6,7 @@
  * @version 1.0.0
  */
 
-#include "ts_maintenance.h"
+#include "ts_hal_gpio.h"
 #include "ts_api.h"
 #include "ts_log.h"
 #include "driver/gpio.h"
@@ -190,20 +190,11 @@ static esp_err_t api_gpio_set(const cJSON *params, ts_api_result_t *result)
     int level = level_param->valueint ? 1 : 0;
     
     /* Configure as output and set level */
-    if (ts_maintenance_blocks_gpio(info->pin)) {
-        ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
-        return ESP_ERR_NOT_ALLOWED;
+    esp_err_t ret = ts_gpio_drive_output(info->pin, level, true);
+    if (ret != ESP_OK) {
+        if (ret == ESP_ERR_NOT_ALLOWED) ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
+        return ret;
     }
-    gpio_set_level(info->pin, level);
-    gpio_config_t io_conf = {
-        .pin_bit_mask = (1ULL << info->pin),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    gpio_config(&io_conf);
-    
     cJSON *data = cJSON_CreateObject();
     cJSON_AddNumberToObject(data, "gpio", info->pin);
     cJSON_AddStringToObject(data, "name", info->name);
@@ -247,20 +238,11 @@ static esp_err_t api_gpio_toggle(const cJSON *params, ts_api_result_t *result)
     int current_level = gpio_get_level(info->pin);
     int new_level = current_level ? 0 : 1;
     
-    if (ts_maintenance_blocks_gpio(info->pin)) {
-        ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
-        return ESP_ERR_NOT_ALLOWED;
+    esp_err_t ret = ts_gpio_drive_output(info->pin, new_level, true);
+    if (ret != ESP_OK) {
+        if (ret == ESP_ERR_NOT_ALLOWED) ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
+        return ret;
     }
-    gpio_set_level(info->pin, new_level);
-    gpio_config_t io_conf = {
-        .pin_bit_mask = (1ULL << info->pin),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    gpio_config(&io_conf);
-    
     cJSON *data = cJSON_CreateObject();
     cJSON_AddNumberToObject(data, "gpio", info->pin);
     cJSON_AddStringToObject(data, "name", info->name);

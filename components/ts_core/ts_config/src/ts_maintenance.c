@@ -3,6 +3,9 @@
 #include <stdatomic.h>
 
 static atomic_bool locked = true;
+/* Never revive an interactive connection after a lock/unlock cycle. */
+static atomic_uint generation;
+uint32_t ts_maintenance_generation(void) { return atomic_load(&generation); }
 static atomic_flag writing = ATOMIC_FLAG_INIT;
 
 bool ts_maintenance_locked(void) { return atomic_load(&locked); }
@@ -25,7 +28,10 @@ esp_err_t ts_maintenance_set(bool enable)
 {
     if (atomic_flag_test_and_set(&writing)) return ESP_ERR_INVALID_STATE;
     // Deny new work immediately. Unlock only after a durable write.
-    if (enable) atomic_store(&locked,true);
+    if (enable) {
+        atomic_store(&locked,true);
+        atomic_fetch_add(&generation,1);
+    }
     nvs_handle_t h;
     esp_err_t err = nvs_open("ops_lock",NVS_READWRITE,&h);
     if (err == ESP_OK) {

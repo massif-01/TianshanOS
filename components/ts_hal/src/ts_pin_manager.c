@@ -14,6 +14,7 @@
 #include "ts_core.h"  /* TS_MALLOC_PSRAM */
 #include "ts_log.h"
 #include "ts_config.h"
+#include "ts_maintenance.h"
 #include "cJSON.h"
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -493,8 +494,8 @@ esp_err_t ts_pin_manager_load_defaults(void)
     SET_DEFAULT_PIN(TS_PIN_FUNC_ETH_RST, 39);
     
     /* USB MUX */
-    SET_DEFAULT_PIN(TS_PIN_FUNC_USB_MUX_1, 8);
-    SET_DEFAULT_PIN(TS_PIN_FUNC_USB_MUX_2, 48);
+    SET_DEFAULT_PIN(TS_PIN_FUNC_USB_MUX_1, TS_RM01_USB_SEL0);
+    SET_DEFAULT_PIN(TS_PIN_FUNC_USB_MUX_2, TS_RM01_USB_SEL1);
     
     /* Device Control (与 robOS 一致) */
     SET_DEFAULT_PIN(TS_PIN_FUNC_AGX_POWER, 3);          // GPIO3: 强制关机 (LOW=force off, HIGH=normal)

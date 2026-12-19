@@ -8,6 +8,7 @@
  */
 
 #include "ts_hal_gpio.h"
+#include "ts_maintenance.h"
 #include "ts_pin_manager.h"
 #include "ts_log.h"
 #include "driver/gpio.h"
@@ -288,6 +289,23 @@ ts_gpio_handle_t ts_gpio_create_raw(int gpio_num, const char *owner)
     TS_LOGD(TAG, "Created raw GPIO handle for GPIO%d, owner: %s", gpio_num, owner);
     
     return handle;
+}
+
+/* Ad hoc writes from the API, CLI and actions. Owned driver handles (notably
+ * the USB mux) operate via ts_gpio_set_level after checking the target. */
+esp_err_t ts_gpio_drive_output(int pin, int level, bool configure)
+{
+    if (ts_maintenance_blocks_gpio(pin)) return ESP_ERR_NOT_ALLOWED;
+    esp_err_t ret = gpio_set_level(pin, level);
+    if (ret != ESP_OK || !configure) return ret;
+    gpio_config_t output = {
+        .pin_bit_mask = 1ULL << pin,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    return gpio_config(&output);
 }
 
 esp_err_t ts_gpio_configure(ts_gpio_handle_t handle, const ts_gpio_config_t *config)

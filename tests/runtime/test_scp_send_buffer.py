@@ -11,7 +11,6 @@ code = r'''
 #endif
 #define ts_maintenance_locked() 0
 #define ts_maintenance_blocks_api(name) 0
-#define ts_auto_manual_blocked(kind,id) 0
 
 #include <string.h>
 #include <sys/types.h>

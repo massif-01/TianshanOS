@@ -45,10 +45,8 @@ code = r'''
 #ifndef ESP_ERR_NOT_ALLOWED
 #define ESP_ERR_NOT_ALLOWED 0x10d
 #endif
-#define ts_maintenance_locked() 0
-#define ts_console_is_scheduled_ssh() 0
-#define ts_maintenance_blocks_api(name) 0
-#define ts_auto_manual_blocked(kind,id) 0
+#include "ts_maintenance.h"
+bool ts_maintenance_locked(void){return false;}
 
 #include "ts_security.h"
 #include "freertos/semphr.h"

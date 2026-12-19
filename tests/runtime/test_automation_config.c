@@ -141,7 +141,7 @@ static bool block_action,action_reached,action_released;
 static unsigned rule_actions;
 bool ts_action_manager_accepting(void) { return !refuse_actions; }
 esp_err_t ts_action_manager_check_start(const ts_auto_action_t *a,ts_action_result_t *result,bool automatic) {(void)automatic;if(a->type==TS_AUTO_ACT_SSH_CMD_REF){++preflight_checks;if(refuse_service){result->reason=preflight_reason;return ESP_ERR_INVALID_STATE;}}return ESP_OK;}
-esp_err_t ts_ssh_service_check_start(const char *id,const ts_ssh_host_config_t *host,const char *exclude,int64_t deadline,const char **reason)
+esp_err_t ts_ssh_service_check_start(const char *id,const ts_ssh_host_config_t *host,const char *exclude,int64_t deadline,const char **reason,ts_ssh_origin_t source)
 {(void)id;(void)host;(void)exclude;(void)deadline;if(reason)*reason=NULL;return refuse_service?ESP_ERR_INVALID_STATE:ESP_OK;}
 esp_err_t ts_action_submit_background(const ts_auto_action_t *action,ts_action_result_t *result)
 {return ts_action_manager_execute(action,result);}
@@ -212,23 +212,34 @@ static void automation_task(void *arg);
 static const char *esp_err_to_name(esp_err_t error){(void)error;return "mock platform error";}
 static unsigned execution_io;
 static void (*execution_hook)(void);
-static const ts_console_exec_context_t *console_context;
 static unsigned scheduled_calls;
-const ts_console_exec_context_t *ts_console_current_context(void) {return console_context;}
-esp_err_t ts_console_exec_with_context(const char *command,ts_cmd_result_t *result,
-                                       const ts_console_exec_context_t *context)
+#include "argtable3/argtable3.h"
+size_t esp_console_split_argv(char *,char **,size_t);
+static void wipe_secret(void *data,size_t length){memset(data,0,length);}
+#define mbedtls_platform_zeroize wipe_secret
+esp_err_t ts_console_exec(const char *command,ts_cmd_result_t *result)
 {
-    console_context=context;
-    bool scheduled=ts_console_is_scheduled_ssh();
-    console_context=NULL;
-    if(scheduled)++scheduled_calls;
     ++execution_io;if(execution_hook)execution_hook();
-    result->code=maintenance_locked && !scheduled && !strncmp(command,"ssh ",4);
+    result->code=maintenance_locked && !strncmp(command,"ssh ",4);
     result->message=strdup("completed");return ESP_OK;
 }
+esp_err_t ts_keystore_load_private_key(const char *id,char **out,size_t *len)
+{assert(!strcmp(id,"fixture"));*out=strdup("dummy");*len=5;return ESP_OK;}
+esp_err_t ts_ssh_session_create(const ts_ssh_config_t *cfg,ts_ssh_session_t *out)
+{
+    assert(cfg->origin==TS_SSH_AUTOMATION && !strcmp(cfg->host,"host") && !strcmp(cfg->username,"user"));
+    assert(cfg->auth_method==TS_SSH_AUTH_PUBLICKEY && cfg->auth.key.private_key_len==5);
+    *out=(void*)1;return ESP_OK;
+}
+esp_err_t ts_ssh_connect(ts_ssh_session_t session)
+{assert(session);++scheduled_calls;return ESP_OK;}
+esp_err_t ts_ssh_exec(ts_ssh_session_t session,const char *cmd,ts_ssh_exec_result_t *result)
+{assert(session && !strcmp(cmd,"read status"));result->exit_code=0;return ESP_OK;}
+esp_err_t ts_ssh_session_destroy(ts_ssh_session_t session){assert(session);return ESP_OK;}
+void ts_ssh_exec_result_free(ts_ssh_exec_result_t *result){(void)result;}
 static esp_err_t executed(ts_action_result_t *result)
 {++execution_io;result->status=TS_ACTION_STATUS_SUCCESS;return ESP_OK;}
-static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_ssh_host_t *host,ts_action_result_t *result)
+static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_ssh_host_t *host,ts_action_result_t *result,ts_ssh_origin_t source)
 {(void)ssh;assert(host);return executed(result);}
 static esp_err_t execute_bound_ref(const ts_auto_action_t *action,ts_action_result_t *result)
 {assert(action->runtime_binding);return executed(result);}

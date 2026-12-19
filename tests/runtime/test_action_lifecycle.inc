@@ -32,6 +32,9 @@ static void maintenance_action_cases(void)
         assert(!pin_configs && !pin_writes);
         ts_api_result_free(&api);cJSON_Delete(params);
     }
+    assert(ts_gpio_drive_output(8,0,false)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_gpio_drive_output(48,1,true)==ESP_ERR_NOT_ALLOWED);
+    assert(!pin_configs && !pin_writes);
     ts_action_result_t result={0};
     ts_auto_action_gpio_t pin={.pin=10};
     assert(ts_action_exec_gpio(&pin,&result)==ESP_OK && pin_writes==1);
@@ -45,27 +48,35 @@ static void maintenance_action_cases(void)
     vSemaphoreDelete(s_ctx->stats_mutex);s_ctx->stats_mutex=NULL;
     puts("PASS mux protection: test API, action, pulse lock transition, other GPIO and unlock");
 
-    const char *saved="{\"id\":\"action\",\"name\":\"Saved\",\"type\":\"cli\",\"cli\":{\"command\":\"ssh --test\"}}";
-    const char *updated="{\"id\":\"action\",\"name\":\"Edited\",\"type\":\"cli\",\"cli\":{\"command\":\"ssh --test\"}}";
+    const char *saved="{\"id\":\"action\",\"name\":\"Saved\",\"type\":\"cli\",\"cli\":{\"command\":\"ssh --host host --user user --keyid fixture --test\"}}";
+    const char *updated="{\"id\":\"action\",\"name\":\"Edited\",\"type\":\"cli\",\"cli\":{\"command\":\"ssh --host host --user user --keyid fixture --test\"}}";
     const char *local="{\"id\":\"local\",\"name\":\"Local\",\"type\":\"cli\",\"cli\":{\"command\":\"led status\"}}";
-    const char *remote="{\"id\":\"local\",\"name\":\"Remote\",\"type\":\"cli\",\"cli\":{\"command\":\"  ssh --test\"}}";
+    const char *remote="{\"id\":\"local\",\"name\":\"Remote\",\"type\":\"cli\",\"cli\":{\"command\":\"  ssh --host host --user user --keyid fixture --test\"}}";
     const char *rule="{\"id\":\"auto\",\"name\":\"Saved rule\",\"enabled\":true,\"allow_manual_trigger\":true,"
         "\"conditions\":[{\"variable\":\"mode_value\",\"value\":1}],\"actions\":[{\"template_id\":\"action\"}]}";
     const char *inline_rule="{\"id\":\"inline\",\"name\":\"Inline\",\"enabled\":true,"
-        "\"conditions\":[{\"variable\":\"mode_value\",\"value\":1}],\"actions\":[{\"type\":\"cli\",\"command\":\"ssh --test\"}]}";
+        "\"conditions\":[{\"variable\":\"mode_value\",\"value\":1}],\"actions\":[{\"type\":\"cli\",\"command\":\"ssh --host host --user user --keyid fixture --exec \\\"read status\\\"\"}]}";
     assert(write_object(TS_AUTO_CONFIG_ACTION,saved,NULL,NULL)==ESP_OK);
     assert(write_object(TS_AUTO_CONFIG_RULE,rule,NULL,NULL)==ESP_OK);
     maintenance_locked=true;
-    assert(ts_auto_manual_blocked("rules","auto") && ts_auto_manual_blocked("actions","action"));
     ts_auto_config_error_t error={0};
     assert(write_object(TS_AUTO_CONFIG_ACTION,remote,NULL,&error)==ESP_ERR_NOT_ALLOWED && !strcmp(error.reason,"no_permission"));
     assert_locked_edit(api_automation_actions_add,remote);
     assert_locked_edit(api_automation_rules_add,inline_rule);
     assert_locked_edit(api_automation_rules_update,
         "{\"id\":\"manual\",\"name\":\"Manual\",\"manual_trigger\":true,\"allow_manual_trigger\":true,"
-        "\"actions\":[{\"type\":\"cli\",\"command\":\"ssh --test\"}]}");
-    assert(write_object(TS_AUTO_CONFIG_ACTION,local,NULL,NULL)==ESP_OK);
-    assert(!ts_auto_manual_blocked("actions","local"));
+        "\"actions\":[{\"type\":\"cli\",\"command\":\"ssh --host host --user user --keyid fixture --test\"}]}");
+    assert_locked_edit(api_automation_actions_add,local);
+    assert_locked_edit(api_automation_variables_set,"{\"name\":\"manual\",\"value\":5}");
+    assert_locked_edit(api_automation_sources_add,"{\"id\":\"demo\",\"type\":\"rest\"}");
+    ts_auto_config_status_t prior=status();
+    assert(ts_auto_config_enable(false,prior.active_version,&error)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_auto_config_delete(TS_AUTO_CONFIG_ACTION,"action",TS_AUTO_DELETE_FORCE,NULL,true,prior.active_version,NULL,&error)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_auto_config_backup(prior.active_version,&error)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_auto_config_reload(&error)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_auto_config_import(mode_seed(),prior.active_version,&error)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_auto_config_apply(TS_AUTO_RESTORE_INTERNAL,prior.active_version,NULL,&error)==ESP_ERR_NOT_ALLOWED);
+    assert(!status().paused && !strcmp(prior.active_version,status().active_version));
     assert_locked_edit(api_automation_actions_update,remote);
     assert_locked_edit(api_automation_actions_update,updated);
     assert_locked_edit(api_automation_actions_update,

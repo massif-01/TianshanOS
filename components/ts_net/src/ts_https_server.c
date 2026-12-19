@@ -44,6 +44,7 @@ static uint8_t live;
 static uint8_t saved;
 #define HTTP_ONLY 0x80
 static bool enterprise, recovered;
+static uint8_t recovery_slot;
 static char expiry[12];
 
 static const char *slot_key(unsigned slot) { return slot == 1 ? "pair_a" : "pair_b"; }
@@ -109,7 +110,21 @@ done:
     return ok;
 }
 
-static bool validate(material_t *p, char *date)
+/* Validate the first certificate (the server leaf). Missing KU/EKU means
+ * unrestricted. New uploads must work with TLS 1.2 ECDHE signatures. */
+static bool server_usage(const mbedtls_x509_crt *crt, bool installed)
+{
+    if (mbedtls_x509_crt_get_ca_istrue(crt) || mbedtls_x509_crt_check_extended_key_usage(
+            crt, MBEDTLS_OID_SERVER_AUTH, MBEDTLS_OID_SIZE(MBEDTLS_OID_SERVER_AUTH))) return false;
+    if (!mbedtls_x509_crt_check_key_usage(crt, MBEDTLS_X509_KU_DIGITAL_SIGNATURE)) return true;
+#if defined(CONFIG_MBEDTLS_KEY_EXCHANGE_RSA) && defined(CONFIG_MBEDTLS_SSL_PROTO_TLS1_2)
+    if (installed && mbedtls_pk_can_do(&crt->pk, MBEDTLS_PK_RSA))
+        return !mbedtls_x509_crt_check_key_usage(crt, MBEDTLS_X509_KU_KEY_ENCIPHERMENT);
+#endif
+    return false;
+}
+
+static bool validate_pair(material_t *p, char *date, bool installed, bool *wrong_usage)
 {
     if (!memchr(p->cert,0,sizeof(p->cert)) || !memchr(p->key,0,sizeof(p->key))) return false;
     mbedtls_x509_crt crt;
@@ -121,6 +136,10 @@ static bool validate(material_t *p, char *date)
         !mbedtls_pk_check_pair(&crt.pk,&key,rng,NULL) &&
         ((mbedtls_pk_can_do(&key,MBEDTLS_PK_ECDSA) && mbedtls_pk_get_bitlen(&key)==256) ||
          (p->custom && mbedtls_pk_can_do(&key,MBEDTLS_PK_RSA) && mbedtls_pk_get_bitlen(&key)>=2048));
+    if (ok && !server_usage(&crt, installed)) {
+        if (wrong_usage) *wrong_usage = true;
+        ok = false;
+    }
     if (ok && date) snprintf(date,12,"%04u-%02u-%02u",(unsigned)crt.valid_to.year%10000,
                            (unsigned)crt.valid_to.mon%100,(unsigned)crt.valid_to.day%100);
     time_t now = time(NULL);
@@ -135,6 +154,11 @@ static bool validate(material_t *p, char *date)
     mbedtls_pk_free(&key);
     mbedtls_x509_crt_free(&crt);
     return ok;
+}
+
+static bool validate(material_t *p, char *date)
+{
+    return validate_pair(p, date, true, NULL);
 }
 
 static esp_err_t load_pair(unsigned slot, material_t *p)
@@ -174,6 +198,33 @@ static esp_err_t select_slot(uint8_t slot)
     return e;
 }
 
+static esp_err_t generate_device_pair(material_t *p, uint8_t slot, char *date)
+{
+    ts_net_if_config_t eth;
+    esp_err_t e=ts_net_manager_get_config(TS_NET_IF_ETH,&eth);
+    if (e) return e;
+    mbedtls_platform_zeroize(p,sizeof(*p));
+    if (!generate(p,eth.static_ip.ip) || !validate(p,date)) return ESP_ERR_INVALID_STATE;
+    return store_pair(slot,p);
+}
+
+/* A damaged enterprise identity cannot authenticate a browser. Only the
+ * local console can request a new device identity, never a cleartext listener. */
+esp_err_t ts_web_tls_recover_self(const char *password)
+{
+    ts_perm_level_t level=TS_PERM_NONE;
+    if (!recovery_slot || ts_auth_verify_password("root",password,&level)!=ESP_OK ||
+        level!=TS_PERM_ROOT) return ESP_ERR_INVALID_STATE;
+    material_t *p=heap_caps_calloc(1,sizeof(*p),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    if (!p) return ESP_ERR_NO_MEM;
+    uint8_t slot=recovery_slot==1?2:1;
+    esp_err_t e=generate_device_pair(p,slot,NULL);
+    dispose(p);
+    if (!e) e=select_slot(slot);
+    if (!e) recovery_slot=0;
+    return e;
+}
+
 bool ts_web_is_secure(httpd_handle_t handle)
 {
     return handle && httpd_get_global_transport_ctx(handle) != NULL;
@@ -207,18 +258,20 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
     material_t *p = heap_caps_calloc(1,sizeof(*p),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if (!p) return ESP_ERR_NO_MEM;
     char date[sizeof(expiry)]={0};
+    /* Without readable metadata we cannot infer that this was self-signed. */
+    p->custom=1;
     e=load_pair(slot,p);
     if (!e && !validate(p,date)) e=ESP_ERR_INVALID_STATE;
-    const bool repair=pending<0 && (e==ESP_ERR_INVALID_STATE || e==ESP_ERR_INVALID_SIZE ||
+    const bool unusable=pending<0 && (e==ESP_ERR_INVALID_STATE || e==ESP_ERR_INVALID_SIZE ||
                                      e==ESP_ERR_NVS_NOT_FOUND || e==ESP_ERR_NOT_FOUND);
+    const bool repair=unusable && !p->custom;
     if (repair) {
-        ESP_LOGW("web_tls","Stored WebUI certificate unusable; generating a new device certificate");
-        ts_net_if_config_t eth;
-        e=ts_net_manager_get_config(TS_NET_IF_ETH,&eth);
-        mbedtls_platform_zeroize(p,sizeof(*p));
-        if (!e && (!generate(p,eth.static_ip.ip) || !validate(p,date))) e=ESP_ERR_INVALID_STATE;
+        ESP_LOGW("web_tls","Device certificate unusable; generating a new device certificate");
         slot=slot==1?2:1;
-        if (!e) e=store_pair(slot,p);
+        e=generate_device_pair(p,slot,date);
+    } else if (unusable) {
+        recovery_slot=slot;
+        ESP_LOGE("web_tls","Cannot load server identity. Local root recovery: service --recover-https");
     }
     if (!e) {
         httpd_ssl_config_t tls = HTTPD_SSL_CONFIG_DEFAULT();
@@ -233,6 +286,7 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
         tls.prvtkey_len = strlen((char *)p->key)+1;
         e = httpd_ssl_start(out,&tls);
         if (!e) {
+            recovery_slot=0;
             live=slot;
             enterprise=p->custom;
             memcpy(expiry,date,sizeof(expiry));
@@ -333,7 +387,11 @@ esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
             mbedtls_platform_zeroize(r->body,r->body_len);
         }
         if (!reuse) {
-            if (!validate(p,NULL)) goto fail;
+            bool wrong_usage=false;
+            if (!validate_pair(p,NULL,false,&wrong_usage)) {
+                if (wrong_usage) reason="certificate_usage";
+                goto fail;
+            }
             esp_err_t e=store_pair(slot,p);
             if (e) {code=500;reason="storage_failed";goto fail;}
         }

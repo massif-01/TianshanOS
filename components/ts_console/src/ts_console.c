@@ -848,6 +848,28 @@ const char *ts_console_category_name(ts_cmd_category_t category)
     return s_category_names[category];
 }
 
+bool ts_console_local_secret(char *out, size_t capacity)
+{
+    if (s_console.task_handle != xTaskGetCurrentTaskHandle() ||
+        s_console.config.output != TS_CONSOLE_OUTPUT_UART || ts_console_current_context()) return false;
+    /* No command line, echo, persistent history or WebSocket output. */
+    size_t used=0;
+    ts_console_printf("Root password: ");
+    while (s_console.running) {
+        unsigned char c;
+        if (uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM,&c,1,pdMS_TO_TICKS(15000))!=1 || c==3) break;
+        if (c=='\r' || c=='\n') {
+            ts_console_printf("\n");
+            if (used>=capacity) return false;
+            out[used]=0;
+            return used!=0;
+        }
+        if (c==127 || c==8) { if (used) --used; }
+        else if (used<capacity) out[used++]=(char)c;
+    }
+    return false;
+}
+
 const char *ts_console_get_raw_cmdline(void)
 {
     return s_raw_cmdline;

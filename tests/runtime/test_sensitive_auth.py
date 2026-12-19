@@ -20,7 +20,7 @@ def extract(name, implementation=source):
 
 
 code = r'''
-#define maintenance_denied(name,params,result) 0
+#define maintenance_denied(name,result) 0
 #define _POSIX_C_SOURCE 200809L
 #define CONFIG_TS_WEBUI_AUTH_REQUIRED 1
 #define API_PREFIX "/api/v1"

@@ -278,7 +278,6 @@ static int cmd_auto_trigger(const char *rule_id)
         return 1;
     }
     
-    if (ts_auto_manual_blocked("rules",rule_id)) return 1;
     esp_err_t ret = ts_rule_trigger(rule_id);
     if (ret == ESP_OK) {
         printf("Rule '%s' triggered successfully\n", rule_id);

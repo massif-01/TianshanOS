@@ -1,16 +1,20 @@
 #pragma once
 #include "esp_err.h"
 #include <stdbool.h>
+#include <stdint.h>
 #include <string.h>
 
 esp_err_t ts_maintenance_init(void);
 bool ts_maintenance_locked(void);
+uint32_t ts_maintenance_generation(void);
 esp_err_t ts_maintenance_set(bool locked);
 
 /* RM01 USB mux selectors must be controlled by the mux driver while locked. */
+#define TS_RM01_USB_SEL0 8
+#define TS_RM01_USB_SEL1 48
 static inline bool ts_maintenance_blocks_gpio(int pin)
 {
-    return (pin == 8 || pin == 48) && ts_maintenance_locked();
+    return (pin == TS_RM01_USB_SEL0 || pin == TS_RM01_USB_SEL1) && ts_maintenance_locked();
 }
 
 static inline bool ts_maintenance_blocks_api(const char *name)

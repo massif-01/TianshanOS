@@ -12,6 +12,7 @@
 #include <time.h>
 #include "mbedtls/x509_crt.h"
 #include "mbedtls/pk.h"
+#include "mbedtls/rsa.h"
 #include "mbedtls/oid.h"
 #include "mbedtls/platform_util.h"
 
@@ -45,6 +46,9 @@ static esp_err_t ts_http_get_header(ts_http_request_t *r,const char *id,char *bu
 {snprintf(buf,len,"%s","127.0.0.1");return ESP_OK;}
 static esp_err_t ts_auth_validate_request(char *token,uint32_t *id,ts_perm_level_t *level)
 {*level=role;return ESP_OK;}
+static int ts_auth_verify_password(const char *name,const char *password,ts_perm_level_t *level){
+    assert(!strcmp(name,"root"));*level=role;return strcmp(password,"fixture")?ESP_FAIL:ESP_OK;
+}
 static int status;
 static int ts_http_send_error(ts_http_request_t *r,int code,const char *msg){status=code;return 0;}
 #define ts_http_send_json ts_http_send_error
@@ -120,6 +124,43 @@ static void check_validity(const material_t *pair, time_t expected){
     assert(stamp[0]==expected && stamp[1]-stamp[0]==800*86400);
     mbedtls_x509_crt_free(&cert);
 }
+static void usage_case(const material_t *device,bool rsa,bool ca,const char *purpose,int usage,bool accepted)
+{
+    material_t sample={.custom=1};
+    mbedtls_pk_context key;
+    mbedtls_pk_init(&key);
+    if(rsa) {
+        assert(!mbedtls_pk_setup(&key,mbedtls_pk_info_from_type(MBEDTLS_PK_RSA)));
+        assert(!mbedtls_rsa_gen_key(mbedtls_pk_rsa(key),rng,NULL,2048,65537));
+    } else assert(!mbedtls_pk_parse_key(&key,device->key,strlen((char*)device->key)+1,NULL,0,rng,NULL));
+    assert(!mbedtls_pk_write_key_pem(&key,sample.key,sizeof(sample.key)));
+    mbedtls_x509write_cert crt;
+    mbedtls_x509write_crt_init(&crt);
+    mbedtls_x509write_crt_set_md_alg(&crt,MBEDTLS_MD_SHA256);
+    mbedtls_x509write_crt_set_subject_key(&crt,&key);
+    mbedtls_x509write_crt_set_issuer_key(&crt,&key);
+    unsigned char serial=1;
+    assert(!mbedtls_x509write_crt_set_serial_raw(&crt,&serial,1));
+    assert(!mbedtls_x509write_crt_set_subject_name(&crt,"CN=test.invalid"));
+    assert(!mbedtls_x509write_crt_set_issuer_name(&crt,"CN=test.invalid"));
+    assert(!mbedtls_x509write_crt_set_validity(&crt,"20200101000000","20990101000000"));
+    assert(!mbedtls_x509write_crt_set_basic_constraints(&crt,ca,0));
+    if(usage)assert(!mbedtls_x509write_crt_set_key_usage(&crt,usage));
+    mbedtls_asn1_sequence eku={.buf={.tag=MBEDTLS_ASN1_OID,.p=(unsigned char*)purpose,.len=purpose?strlen(purpose):0}};
+    if(purpose)assert(!mbedtls_x509write_crt_set_ext_key_usage(&crt,&eku));
+    assert(!mbedtls_x509write_crt_pem(&crt,sample.cert,sizeof(sample.cert),rng,NULL));
+    mbedtls_x509write_crt_free(&crt);mbedtls_pk_free(&key);
+    if(ca)strcat((char*)sample.cert,(char*)device->cert);
+    if (rsa && usage==MBEDTLS_X509_KU_KEY_ENCIPHERMENT) assert(validate(&sample,NULL));
+    unsigned char body[sizeof(sample)];
+    size_t n=strlen((char*)sample.cert)+1,m=strlen((char*)sample.key);
+    memcpy(body,sample.cert,n);memcpy(body+n,sample.key,m);
+    uint8_t original=mode;
+    assert(change((char*)body,n+m)==(accepted?200:400));
+    assert(current==&tls && (accepted ? mode!=original : mode==original));
+    for(size_t i=0;i<n+m;++i)assert(!body[i]);
+}
+
 int main(void){
     firmware_day=time(NULL)/86400*86400;
     device_time=0;
@@ -164,8 +205,23 @@ int main(void){
     assert(ts_web_job_begin());
     assert(change(off,3)==409 && current==&tls);
     ts_web_job_end();
+    usage_case(&pair,false,false,MBEDTLS_OID_CLIENT_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,false);
+    usage_case(&pair,false,true,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,false);
+    usage_case(&pair,false,false,NULL,MBEDTLS_X509_KU_KEY_AGREEMENT,false);
+    usage_case(&pair,true,false,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_KEY_ENCIPHERMENT,false);
+    usage_case(&pair,true,false,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,true);
+    usage_case(&pair,false,false,NULL,0,true);
     keys[0][0]=0;
-    assert(restart()==ESP_OK && current==&tls && recovered && mode==2);
+    assert(restart()!=ESP_OK && !current && mode==1);
+    assert(restart()!=ESP_OK && !current && mode==1);
+    role=TS_PERM_ADMIN;
+    assert(ts_web_tls_recover_self("fixture")!=ESP_OK && mode==1);
+    role=TS_PERM_ROOT;
+    assert(ts_web_tls_recover_self("fixture")==ESP_OK && mode==2);
+    assert(restart()==ESP_OK && current==&tls && mode==2 && !enterprise);
+    keys[1][0]=0;
+    assert(restart()==ESP_OK && current==&tls && recovered && mode==1);
+    assert(change(renew,5)==200 && mode==2);
     assert(restart()==ESP_OK && current==&tls && !recovered && mode==2);
     fail_start=true;
     assert(restart()!=ESP_OK && !current && mode==2);

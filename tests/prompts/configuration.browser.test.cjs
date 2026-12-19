@@ -3,6 +3,20 @@ const fs = require('node:fs'), path = require('node:path');
 const kit = require('./pagekit.cjs');
 const {fixture, version, named} = require('./configuration-fixture.cjs');
 kit.install();
+for (const lang of ['zh-CN','en-US']) test(lang+': locked automation displays settings without editing them', async () => {
+    const d=fixture();
+    await kit.withPage(lang,call=>call.endpoint==='automation/config/status'
+        ? {code:0,data:d.status({maintenance_locked:true})} : d.respond(call), async ({page})=>{
+        await automation(page);
+        await page.locator('#automation-config-summary').getByText(lang==='zh-CN'?'配置只读':'Read-only').waitFor({timeout:4000});
+        assert(await page.locator('#rules-list [role=switch]').first().isDisabled());
+        assert.doesNotMatch(await page.locator('#sources-list').innerText(),/Select Add|点击.*添加/);
+        assert(await page.locator('[onclick="showAddActionModal()"]').isDisabled());
+        await page.evaluate(()=>showAutomationConfig());
+        assert(await page.locator('[data-config-operation=backup]').isDisabled());
+        assert(await page.locator('[data-config-operation=check]').isEnabled());
+    });
+});
 for (const language of ['zh-CN','en-US']) test(`${language}: automation tables align columns and keep controls inside their cells`, async () => {
     const d = fixture();
     const respond = call => call.endpoint === 'automation/sources/list'

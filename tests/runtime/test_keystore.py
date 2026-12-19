@@ -100,6 +100,8 @@ static void capture_log(const char *tag,const char *format,...) {
 #define TS_STRDUP_PSRAM strdup
 #define ESP_ERR_INVALID_RESPONSE 0x108
 #define ESP_ERR_NOT_ALLOWED 0x109
+static bool locked;
+#define ts_maintenance_locked() locked
 #define ESP_ERR_NVS_NOT_ENOUGH_SPACE 0x1105
 #define ESP_ERR_NVS_INVALID_LENGTH 0x110c
 #define NVS_KEY_NAME_MAX_SIZE 16
@@ -205,6 +207,10 @@ static void read_result(esp_err_t ret,ts_api_result_t *r,bool okay) {
 }
 int main(int argc,char **argv){
  assert(ts_keystore_init()==ESP_OK);reset();
+ assert(store("keep")==ESP_OK);
+ locked=true;int initial_writes=writes;
+ assert(store("new")==ESP_ERR_NOT_ALLOWED && ts_keystore_delete_key("keep")==ESP_ERR_NOT_ALLOWED);
+ assert(writes==initial_writes);kept();locked=false;reset();
 
 
  if(!strcmp(argv[1],"visibility")){

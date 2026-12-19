@@ -20,7 +20,7 @@
  * @date 2025-01-19
  */
 
-#include "ts_maintenance.h"
+#include "ts_hal_gpio.h"
 #include "ts_cmd_all.h"
 #include "ts_console.h"
 #include "ts_api.h"
@@ -124,25 +124,7 @@ static const controllable_pin_t* find_controllable_pin(int pin)
  */
 static esp_err_t gpio_set_output_level(int pin, int level)
 {
-    if (ts_maintenance_blocks_gpio(pin)) return ESP_ERR_NOT_ALLOWED;
-    // 重要：先设置电平，再配置方向（避免毛刺）
-    gpio_set_level(pin, level);
-    
-    gpio_config_t io_conf = {
-        .pin_bit_mask = (1ULL << pin),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    
-    esp_err_t ret = gpio_config(&io_conf);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to configure GPIO%d as output: %s", pin, esp_err_to_name(ret));
-        return ret;
-    }
-    
-    return ESP_OK;
+    return ts_gpio_drive_output(pin, level, true);
 }
 
 /**
@@ -154,7 +136,6 @@ static esp_err_t gpio_set_output_level(int pin, int level)
  */
 static esp_err_t gpio_output_pulse(int pin, int duration_ms, bool negative)
 {
-    if (ts_maintenance_blocks_gpio(pin)) return ESP_ERR_NOT_ALLOWED;
     esp_err_t ret;
     int pulse_level = negative ? 0 : 1;
     int restore_level = negative ? 1 : 0;
@@ -166,7 +147,8 @@ static esp_err_t gpio_output_pulse(int pin, int duration_ms, bool negative)
     }
     
     // 2. 切换到脉冲电平
-    gpio_set_level(pin, pulse_level);
+    ret = ts_gpio_drive_output(pin, pulse_level, false);
+    if (ret != ESP_OK) return ret;
     
     // 3. 保持指定时间
     if (duration_ms > 0) {
@@ -174,9 +156,7 @@ static esp_err_t gpio_output_pulse(int pin, int duration_ms, bool negative)
     }
     
     // 4. 恢复原电平
-    gpio_set_level(pin, restore_level);
-    
-    return ESP_OK;
+    return ts_gpio_drive_output(pin, restore_level, false);
 }
 
 /**
@@ -189,7 +169,6 @@ static esp_err_t gpio_output_pulse(int pin, int duration_ms, bool negative)
  */
 static esp_err_t gpio_hold_level(int pin, int level, int duration_ms, bool restore)
 {
-    if (ts_maintenance_blocks_gpio(pin)) return ESP_ERR_NOT_ALLOWED;
     // 先读取当前电平（用于恢复）
     int original_level = gpio_get_level(pin);
     
@@ -205,7 +184,7 @@ static esp_err_t gpio_hold_level(int pin, int level, int duration_ms, bool resto
         
         // 恢复原电平
         if (restore) {
-            gpio_set_level(pin, original_level);
+            return ts_gpio_drive_output(pin, original_level, false);
         }
     }
     
@@ -217,7 +196,6 @@ static esp_err_t gpio_hold_level(int pin, int level, int duration_ms, bool resto
  */
 static esp_err_t gpio_toggle(int pin)
 {
-    if (ts_maintenance_blocks_gpio(pin)) return ESP_ERR_NOT_ALLOWED;
     // 读取当前电平
     int current_level = gpio_get_level(pin);
     int new_level = current_level ? 0 : 1;

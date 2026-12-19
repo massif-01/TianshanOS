@@ -54,6 +54,8 @@ static esp_err_t mock_ret = ESP_OK;
 static const char *mock_reason;
 esp_err_t ts_rule_trigger_versioned(const char *id,const char *version,ts_rule_reject_t *why,const char **reason)
 {assert(!strcmp(id,"night-off")&&!strcmp(version,"00000000000000000000000000000001"));if(why)*why=mock_why;if(reason)*reason=mock_reason;return mock_ret;}
+static bool engine_locked;
+#define ts_maintenance_locked() engine_locked
 static esp_err_t mock_engine=ESP_OK;
 static ts_auto_config_status_t mock_config;
 static const char *mock_reload_reason;
@@ -69,7 +71,7 @@ for name in ['ts_api_result_free', 'ts_api_result_ok', 'ts_api_result_error', 't
     code += extract('components/ts_api/src/ts_api.c', name)
 for name in ['config_reply_buffer','ts_api_auto_reply_prepare','config_reply_string','ts_api_auto_reply_finish']:
     code += extract('components/ts_api/src/ts_api_auto_config.c', name)
-for name in ['proxy_http_error', 'automation_state', 'engine_refusal_token', 'api_automation_start', 'api_automation_stop', 'api_automation_pause',
+for name in ['proxy_http_error', 'automation_state', 'engine_refusal_token', 'manual_engine_locked', 'api_automation_start', 'api_automation_stop', 'api_automation_pause',
              'api_automation_reload', 'action_execute_failure', 'trigger_reject_token', 'trigger_reject_code', 'api_automation_rules_trigger']:
     code += extract('components/ts_api/src/ts_api_automation.c', name)
 web_source = Path('components/ts_webui/src/ts_webui_api.c').read_text()
@@ -142,6 +144,13 @@ static void engine(esp_err_t (*handler)(const cJSON *,ts_api_result_t *),esp_err
     sent_with_detail(r,capture,code,message,detail);
 }
 int main(void) {
+    engine_locked=true;
+    ts_api_result_t locked={0};
+    assert(api_automation_stop(NULL,&locked)==ESP_OK && locked.code==TS_API_ERR_NO_PERMISSION);
+    ts_api_result_free(&locked);
+    assert(api_automation_pause(NULL,&locked)==ESP_OK && locked.code==TS_API_ERR_NO_PERMISSION);
+    ts_api_result_free(&locked);
+    engine_locked=false;
     mock_config=(ts_auto_config_status_t){.loaded=true,.configured=true,.enabled=true,.sd_available=true,.source=TS_AUTO_CONFIG_SD};
     strcpy(mock_config.active_version,"00000000000000000000000000000001");
     /* the engine's own buttons: start / stop / pause / reload say exactly why they were refused */

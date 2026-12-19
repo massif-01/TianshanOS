@@ -29,11 +29,9 @@ code=r'''
 #ifndef ESP_ERR_NOT_ALLOWED
 #define ESP_ERR_NOT_ALLOWED 0x10d
 #endif
-static bool fixture_locked,fixture_scheduled;
+static bool fixture_locked;
 #define ts_maintenance_locked() fixture_locked
 #define ts_maintenance_blocks_api(name) fixture_locked
-#define ts_console_is_scheduled_ssh() fixture_scheduled
-#define ts_auto_manual_blocked(kind,id) 0
 
 #include "ts_security.h"
 #include "freertos/semphr.h"
@@ -151,14 +149,12 @@ int main(void){
       .external_access=TS_API_ACCESS_ADMIN,.allowed_methods=TS_API_METHOD_WRITE};
   check(ts_api_register(&ep)==ESP_OK,"register SSH fixture");
   before=mutations;
-  fixture_scheduled=false;
   check(ts_api_call(ep.name,NULL,&result)==ESP_ERR_NOT_ALLOWED&&mutations==before,"locked interactive request");
   ts_api_result_free(&result);
-  fixture_scheduled=true;
   check(ts_api_call_for_session(ep.name,NULL,4,&result)==ESP_ERR_NOT_ALLOWED&&mutations==before,"external requests always honor lock");
   ts_api_result_free(&result);
-  check(ts_api_call(ep.name,NULL,&result)==(n<2?ESP_OK:ESP_ERR_NOT_ALLOWED)&&mutations==before+(n<2),
-        "only scheduled synchronous SSH operations allowed");
+  check(ts_api_call(ep.name,NULL,&result)==ESP_ERR_NOT_ALLOWED&&mutations==before,
+        "generic dispatcher never grants scheduled privileges");
   ts_api_result_free(&result);
   check(ts_api_unregister(ep.name)==ESP_OK,"unregister SSH fixture");
  }
