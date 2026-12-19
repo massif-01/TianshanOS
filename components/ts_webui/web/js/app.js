@@ -12112,7 +12112,7 @@ async function submitRootPasswordSet() {
     errorEl.textContent = '';
 
     if (newPwd !== confirmPwd) {
-        errorEl.textContent = typeof t === 'function' ? t('securityPage.rootPasswordMismatch') : '两次输入的 root 新密码不一致';
+        errorEl.textContent = t('securityPage.rootPasswordMismatch');
         errorEl.classList.remove('hidden');
         return;
     }
@@ -12153,7 +12153,7 @@ async function submitAdminPasswordSet() {
     errorEl.textContent = '';
 
     if (newPwd !== confirmPwd) {
-        errorEl.textContent = typeof t === 'function' ? t('securityPage.adminPasswordMismatch') : '两次输入的 admin 新密码不一致';
+        errorEl.textContent = t('securityPage.adminPasswordMismatch');
         errorEl.classList.remove('hidden');
         return;
     }
@@ -12350,7 +12350,10 @@ function drawVault(v) {
             let state, kind='', body='';
             if (!enabled) {
                 state=pending(host)?'upgrade':'notGranted';
-                if (!pending(host)) body=`<div class="sec-vault-tile-f"><button class="btn sm" data-go-license aria-label="${hostLabel(host)} · ${secText('go')}">${secText('go')}</button></div>`;
+                if (!pending(host)) {
+                    const label=t('securityPage.dlImportBtn');
+                    body=`<div class="sec-vault-tile-f"><button class="btn sm" data-go-license aria-label="${hostLabel(host)} · ${label}">${label}</button></div>`;
+                }
             } else {
                 state=s===undefined?'check':!ok?'na':s.encrypted?'encrypted':'plain';
                 kind=s===undefined?'':!ok?'warn':s.encrypted?'ok':'';
@@ -12515,7 +12518,7 @@ async function httpsGuide(v, resume) {
     const yes = await confirmSheet({width:480,title:secText('guide'),bodyHtml:
         secNote(secText(resume==='custom'?'certGuide':resume==='delivery'?'deliveryGuide':'guideBody',
             {host:hostLabel(resume)}),'warn') +
-        grp(row(secText('next'),`<span class="tag accent">${secText('self')}</span>`),'margin-top:12px'),
+        grp(row(secText('source'),`<span class="tag accent">${secText('self')}</span>`),'margin-top:12px'),
         primary:secText('proceed'), secondary:secText('later')});
     if (yes && activeSecurity(v)) await changeTransport(v,'self',resume);
 }
@@ -12557,7 +12560,7 @@ function drawHttps(v) {
         card.querySelector('#retry-https')?.addEventListener('click',()=>readHttps(v));
         return;
     }
-    const summary = enabled ? secText('enabled')+' · '+secText(v.tls.source==='custom'?'corp':'own') : 'HTTP';
+    const summary = enabled ? secText('enabled')+' · '+secText(v.tls.source==='custom'?'custom':'self') : 'HTTP';
     const seg = ['self','custom'].map(id=>`<button type="button" data-src="${id}" aria-pressed="${id===v.source}" class="${id===v.source?'on':''}">${secText(id)}</button>`).join('');
     const fileBox=(key,label,button,accept)=>`<div class="sec-upload-box"><div>
         <div>${secText(label)}</div><div class="t-note mono">${escapeHtml(v[key]?.name || t('common.noFileSelected'))}</div>
@@ -12571,7 +12574,7 @@ function drawHttps(v) {
                 secSwitch('sw-https',enabled,'switchHttps',!v.tls || v.tls.busy))+
             row(secText('source'),`<div class="seg">${seg}</div>`)+
             (custom ? `<div class="sec-upload-grid">${files}</div>` :
-                row(secText('deviceCert'),`<span class="mono t-label">${own ? escapeHtml(location.hostname+' · '+v.tls.expiry) : secText('noCert')}</span>
+                row(secText('self'),`<span class="mono t-label">${own ? escapeHtml(location.hostname+' · '+v.tls.expiry) : secText('noCert')}</span>
                 ${enabled?`<button class="btn sm" id="btn-regen-https">${secIcon('refresh')}${secText('renew')}</button>`:''}`)))}
             ${custom ? (v.crt && v.key ? `<div class="acts"><button id="apply-cert" class="btn sm">${secText('certApply')}</button></div>` : '') : secNote(secText('warn'))}
             </div></div>`;
@@ -13218,7 +13221,7 @@ async function previewDeviceLicense() {
         rowsHtml += row(t('securityPage.dlFieldBinding'), isClaim ? t('securityPage.dlClaim') : escapeHtml(payload.device_binding));
         if (payload.identity) {
             const id = payload.identity;
-            const line = id.revision === env.current_revision ? t('securityPage.dlDiffOwned')
+            const line = id.revision === env.current_revision ? t('securityPage.dlDiffUnchanged')
                 : id.operation === 'correct'
                 ? `${t('securityPage.dlDiffCorrect')} · <span class="dl-diff-old mono">${escapeHtml(env.current_sn)}</span><span class="mono">${escapeHtml(id.sn)}</span>`
                 : escapeHtml(t('securityPage.dlDiffRegister', { model: id.model_no, sn: id.sn }));
@@ -13254,7 +13257,7 @@ async function confirmDeviceLicense() {
     input.readOnly = file.disabled = true;
     try {
         const { result } = await licenseRequest('import', licenseFileContents.get(input) ?? input.value);
-        const message = result === 'TS_LIC_OK_ALREADY_OWNED' ? t('securityPage.dlDiffOwned')
+        const message = result === 'TS_LIC_OK_ALREADY_OWNED' ? t('securityPage.dlNoChanges')
             : result === 'TS_LIC_OK_PENDING_UPGRADE' ? dlText('已保存，部分功能需升级系统。', 'Saved. Some features require an OS upgrade.')
             : dlText('授权文件已导入。', 'License imported.');
         showToast(message, 'success');

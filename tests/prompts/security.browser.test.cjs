@@ -277,7 +277,7 @@ test('System to Security distinguishes unsupported controls, connection loss and
     mode='legacy';
     await page.fill('#u-pwd','fixture');
     await page.click('#confirm-unlock');
-    await page.waitForFunction(()=>notices.at(-1)?.includes('当前设备无法解除管理员锁定'));
+    await page.waitForFunction(()=>notices.at(-1)?.includes('当前设备无法解除运维锁定'));
     assert.doesNotMatch(await page.evaluate(()=>notices.at(-1)),/升级|激活|授权/);
     assert.deepEqual(errors,[]);
 });
@@ -324,6 +324,10 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
         await open('root',lang);
         await page.locator('#btn-enc-'+host+':enabled').waitFor();
         assert.equal(await page.locator('[data-go-license]').count(),1);
+        assert.equal(await page.locator('[data-go-license]').innerText(),i?'Import license':'导入授权文件');
+        assert.equal(await page.locator('#sec-ssh-lock summary .t-section').innerText(),i?'Remote access and maintenance lock':'远程连接与运维锁定');
+        const passwordNote=i?'Changing this password signs this account out of all sessions.':'修改密码后，该账号在所有设备上都需要重新登录。';
+        assert.deepEqual(await page.locator('#sec-account form').evaluateAll(forms=>forms.map(form=>form.previousElementSibling.textContent)),[passwordNote,passwordNote]);
         assert.equal(await page.locator('#sec-vault [id^=btn-enc-]').count(),1);
         assert.equal(await page.locator('#sec-ssh-lock [data-manage]').count(),0);
         assert.match(await page.locator('#sec-device-license').innerText(),new RegExp(i?en:zh));
@@ -333,6 +337,8 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
         await page.locator('#lic-confirm-btn:enabled').waitFor();
         const preview=await page.locator('#lic-import-preview').innerText();
         for(const product of products) assert(preview.includes(product[i?3:2]));
+        assert(preview.includes(i?'Already licensed':'已授权'));
+        assert(preview.includes(i?'New license · Permanent':'新增授权 · 永久有效'));
         assert.doesNotMatch(preview,forbidden);
         await page.keyboard.press('Escape');
         await page.click('#btn-enc-'+host);
