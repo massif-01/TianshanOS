@@ -156,7 +156,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         retry: "重试",
         check: "正在检查",
     },
-    computerNames: { controller: '管理板', agx: '推理计算机', lpmu: '应用计算机' },
+    computerNames: { agx: '推理计算机', lpmu: '应用计算机' },
     conditionEditor: {
         variableRequired: "请选择条件变量。",
         variableInvalid: "条件变量名称无效或过长（最多 63 个 UTF-8 字节）。",
@@ -478,6 +478,8 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
 
     // 通用
     common: {
+        switchTheme: "切换外观 / Toggle Theme",
+        dayAgo: "天前",
         params: '参数',
         customTimezoneShort: '自定义时区',
         timezoneExampleShort: '例如 CST-8',
@@ -601,6 +603,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     
     // 首页/系统总览
     system: {
+        agxPowerOffConfirm: "点击关闭推理计算机电源",
         usbDisconnected: "已断开",
         resourceMonitorOob: '带外管理计算机',
         memoryDetailTitle: '内存详情',
@@ -764,6 +767,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     
     // 网络
     network: {
+        wifiOff: "WiFi 模式已切换为 关闭",
         status: '网络状态',
         ethernet: '以太网',
         wifi: 'WiFi',
@@ -929,6 +933,12 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     
     // 自动化
     automation: {
+        ruleSwitch: "{name}",
+        sourceSwitch: "{name}",
+        enableRule: "已启用",
+        disableRule: "已禁用",
+        enableSource: "已启用",
+        disableSource: "已禁用",
         ruleShowPanel: '显示在面板',
         ruleAllowManualTrigger: '允许手动触发',
         bootDelay: '开机延迟',
@@ -1358,6 +1368,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
 
     // SSH/Commands 页面
     sshPage: {
+        failureMatched: "失败匹配",
         // 匹配结果标签
         matchResultTitle: '匹配结果',
         wsMessageHint: 'WebSocket 消息字段可在 <code>handleSshExecMessage(msg)</code> 回调中使用',
@@ -1763,6 +1774,9 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     
     // 风扇控制
     fanPage: {
+        partialSave: "部分设置已生效，其余步骤失败：",
+        chartNow: "现在",
+        chartForecast: "+45s 预测",
         modeSmart: '智能',
         modeTti: 'TTI',
         settings: '设置',
@@ -2278,6 +2292,12 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
 
     // UI 动态文本
     ui: {
+        slidePowerOff: "向右滑动以断电",
+        slidePowerPress: "向右滑动以触发",
+        slideStopFan: "向右滑动以停转风扇",
+        slideRestart: "向右滑动以重启",
+        slideRollback: "向右滑动以回滚并重启",
+        deleteOneItem: "确定要删除选中的 1 个文件/文件夹吗？此操作不可撤销！",
         unmount: '卸载',
         rollbackReboot: '回滚并重启',
         abortUpgrade: '中止升级',
