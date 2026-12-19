@@ -20,6 +20,7 @@ static bool system_entry(const nvs_entry_info_t *info)
         "ts_ssh_cfg", "ts_rules", "ts_actions", "ts_sources", "ts_var"
     };
     if (!strcmp(info->namespace_name, "ts_lic") ||
+        !strcmp(info->namespace_name, "vault_agent") ||
         !strcmp(info->namespace_name, "ts_keystore") ||
         (!strcmp(info->namespace_name, "ts_security") && !strncmp(info->key, "key_", 4)) ||
         (!strcmp(info->namespace_name, "ts_pki") && !strcmp(info->key, "privkey")))

@@ -190,7 +190,7 @@ static esp_err_t api_gpio_set(const cJSON *params, ts_api_result_t *result)
     int level = level_param->valueint ? 1 : 0;
     
     /* Configure as output and set level */
-    if ((info->pin==8 || info->pin==48) && ts_maintenance_locked()) {
+    if (ts_maintenance_blocks_gpio(info->pin)) {
         ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
         return ESP_ERR_NOT_ALLOWED;
     }
@@ -247,7 +247,7 @@ static esp_err_t api_gpio_toggle(const cJSON *params, ts_api_result_t *result)
     int current_level = gpio_get_level(info->pin);
     int new_level = current_level ? 0 : 1;
     
-    if ((info->pin==8 || info->pin==48) && ts_maintenance_locked()) {
+    if (ts_maintenance_blocks_gpio(info->pin)) {
         ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
         return ESP_ERR_NOT_ALLOWED;
     }

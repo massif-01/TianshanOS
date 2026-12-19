@@ -40,6 +40,7 @@
 #include "ts_device_ctrl.h"
 #include "ts_core.h"
 #include "ts_console.h"
+#include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_config_module.h"
 
@@ -250,6 +251,7 @@ esp_err_t ts_action_snapshot(const ts_auto_action_t *source, ts_auto_action_t *o
         if (ret != ESP_OK)
             return ret;
     }
+    out->runtime_scheduled = false;
     unsigned variables=out->type==TS_AUTO_ACT_SET_VAR?1:out->type==TS_AUTO_ACT_CLI&&out->cli.var_name[0]?3:0;
     if(variables)out->runtime_epoch=ts_auto_config_execution_epoch();
     for(unsigned i=0;i<variables;++i)out->runtime_variables[i]=action_variable(out,i);
@@ -1218,6 +1220,10 @@ esp_err_t ts_action_exec_gpio(const ts_auto_action_gpio_t *gpio_action,
     uint8_t pin = gpio_action->pin;
     bool level = gpio_action->level;
     uint32_t pulse_ms = gpio_action->pulse_ms;
+    if (ts_maintenance_blocks_gpio(pin)) {
+        result->status = TS_ACTION_STATUS_FAILED;
+        return ESP_ERR_NOT_ALLOWED;
+    }
     
     ESP_LOGD(TAG, "GPIO action: pin=%d, level=%d, pulse_ms=%lu", 
              pin, level, pulse_ms);
@@ -1250,12 +1256,13 @@ esp_err_t ts_action_exec_gpio(const ts_auto_action_gpio_t *gpio_action,
     /* If pulse mode, wait and toggle back */
     if (pulse_ms > 0) {
         vTaskDelay(pdMS_TO_TICKS(pulse_ms));
-        ret = gpio_set_level(pin, level ? 0 : 1);
+        /* The lock can change while a pulse is sleeping. */
+        ret = ts_maintenance_blocks_gpio(pin) ? ESP_ERR_NOT_ALLOWED : gpio_set_level(pin, level ? 0 : 1);
         if (ret != ESP_OK) {
             ESP_LOGW(TAG, "GPIO pulse restore failed: %s", esp_err_to_name(ret));
         }
         snprintf(result->output, sizeof(result->output), 
-                 "GPIO %d pulse %lu ms", pin, pulse_ms);
+                 "GPIO %d pulse %lu ms", pin, (unsigned long)pulse_ms);
     } else {
         snprintf(result->output, sizeof(result->output), 
                  "GPIO %d set to %d", pin, level);
@@ -1886,9 +1893,14 @@ static esp_err_t exec_cli_bound(const ts_auto_action_cli_t *cli,
 
     ESP_LOGD(TAG, "Executing CLI command (%u bytes)", (unsigned)strlen(cli->command));
 
-    /* Execute CLI command using ts_console_exec */
+    /* A template alone is not proof that the scheduler initiated this run. */
+    const char *cmd = cli->command + strspn(cli->command, " \t");
+    const bool scheduled_ssh = origin->runtime_scheduled && origin->runtime_rule_instance &&
+        !strncmp(cmd, "ssh", 3) && (cmd[3] == ' ' || cmd[3] == '\t');
+    const ts_console_exec_context_t context = {.scheduled_ssh = true};
     ts_cmd_result_t cmd_result = {0};
-    esp_err_t ret = ts_console_exec(cli->command, &cmd_result);
+    esp_err_t ret = ts_console_exec_with_context(cli->command, &cmd_result,
+                                                 scheduled_ssh ? &context : NULL);
     
     result->duration_ms = (esp_timer_get_time() - start_time) / 1000;
     result->timestamp = esp_timer_get_time() / 1000;

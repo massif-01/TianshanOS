@@ -22,6 +22,7 @@
  */
 
 #include "ts_api.h"
+#include "ts_maintenance.h"
 #include "ts_security.h"
 #include "ts_action_filter.h"
 #include "ts_api_service.h"
@@ -873,6 +874,10 @@ static esp_err_t api_automation_test_gpio(const cJSON *params, ts_api_result_t *
         }
     };
 
+    if (ts_maintenance_blocks_gpio(action.gpio.pin)) {
+        ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "no_permission");
+        return ESP_ERR_NOT_ALLOWED;
+    }
     esp_err_t ret = ts_action_execute(&action);
 
     if (ret == ESP_OK) {

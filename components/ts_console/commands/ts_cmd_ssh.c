@@ -1552,9 +1552,16 @@ static int do_ssh_keygen(const char *type_str, const char *output_path, const ch
 
 static int ssh_cmd_handler(int argc, char **argv)
 {
-    if (ts_maintenance_locked()) { printf("Maintenance locked\n"); return 1; }
     /* 解析参数 */
     int nerrors = arg_parse(argc, argv, (void **)&s_ssh_args);
+    if (ts_maintenance_locked() &&
+        (!ts_console_is_scheduled_ssh() || nerrors ||
+         (!s_ssh_args.exec->count && !s_ssh_args.test->count) ||
+         s_ssh_args.shell->count || s_ssh_args.forward->count ||
+         s_ssh_args.keygen->count || s_ssh_args.copyid->count || s_ssh_args.revoke->count)) {
+        printf("Maintenance locked\n");
+        return 1;
+    }
     
     /* 显示帮助 */
     if (s_ssh_args.help->count > 0) {

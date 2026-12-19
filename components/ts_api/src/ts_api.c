@@ -8,6 +8,7 @@
  */
 
 #include "ts_maintenance.h"
+#include "ts_console.h"
 #include "ts_automation_config.h"
 #include "ts_api.h"
 #include "ts_security.h"
@@ -405,7 +406,11 @@ static esp_err_t api_call_dispatch(const char *name, const cJSON *params, uint32
     
     xSemaphoreGive(s_api.mutex);
     
-    if (maintenance_denied(name,params,result)) return ESP_ERR_NOT_ALLOWED;
+    /* Only the console task running a scheduled SSH action can make its
+     * synchronous internal call. External dispatch always checks the lock. */
+    const bool scheduled_ssh = !external &&
+        (!strcmp(name, "ssh.exec") || !strcmp(name, "ssh.test")) && ts_console_is_scheduled_ssh();
+    if (!scheduled_ssh && maintenance_denied(name,params,result)) return ESP_ERR_NOT_ALLOWED;
     /* Call handler */
     TS_LOGD(TAG, "Calling API: %s", name);
     esp_err_t ret = external && session_handler ? session_handler(params, caller_session_id, result) : handler(params, result);

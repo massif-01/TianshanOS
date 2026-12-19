@@ -29,8 +29,10 @@ code=r'''
 #ifndef ESP_ERR_NOT_ALLOWED
 #define ESP_ERR_NOT_ALLOWED 0x10d
 #endif
-#define ts_maintenance_locked() 0
-#define ts_maintenance_blocks_api(name) 0
+static bool fixture_locked,fixture_scheduled;
+#define ts_maintenance_locked() fixture_locked
+#define ts_maintenance_blocks_api(name) fixture_locked
+#define ts_console_is_scheduled_ssh() fixture_scheduled
 #define ts_auto_manual_blocked(kind,id) 0
 
 #include "ts_security.h"
@@ -142,6 +144,24 @@ int main(void){
  before=mutations;
  check(ts_api_call("fixture.install",params,&result)==ESP_OK&&mutations==before+1,"trusted internal caller unchanged");
  ts_api_result_free(&result);cJSON_Delete(params);
+ fixture_locked=true;
+ const char *ssh_ops[]={"ssh.exec","ssh.test","ssh.exec_stream","ssh.keygen"};
+ for(unsigned n=0;n<4;n++){
+  ts_api_endpoint_t ep={.name=ssh_ops[n],.handler=mutation,.requires_auth=true,
+      .external_access=TS_API_ACCESS_ADMIN,.allowed_methods=TS_API_METHOD_WRITE};
+  check(ts_api_register(&ep)==ESP_OK,"register SSH fixture");
+  before=mutations;
+  fixture_scheduled=false;
+  check(ts_api_call(ep.name,NULL,&result)==ESP_ERR_NOT_ALLOWED&&mutations==before,"locked interactive request");
+  ts_api_result_free(&result);
+  fixture_scheduled=true;
+  check(ts_api_call_for_session(ep.name,NULL,4,&result)==ESP_ERR_NOT_ALLOWED&&mutations==before,"external requests always honor lock");
+  ts_api_result_free(&result);
+  check(ts_api_call(ep.name,NULL,&result)==(n<2?ESP_OK:ESP_ERR_NOT_ALLOWED)&&mutations==before+(n<2),
+        "only scheduled synchronous SSH operations allowed");
+  ts_api_result_free(&result);
+  check(ts_api_unregister(ep.name)==ESP_OK,"unregister SSH fixture");
+ }
  check(ts_api_deinit()==ESP_OK,"registry cleanup");
  printf("%u checks, %u failures: real registry/dispatcher/fixture metadata, synthetic sessions and management effects\n",checks,failures);
  return failures?1:0;

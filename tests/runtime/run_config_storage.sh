@@ -154,7 +154,7 @@ for name in ['same_host','action_variable','action_result_begin','action_result_
 Path(sys.argv[1],'action_identity.inc').write_text('\n'.join(parts))
 match=re.search(r'^static esp_err_t execute_entry\([^;]+?\)\s*\{',action,re.M)
 parts=[]
-for name in ['exec_cli_bound','ts_action_exec_set_var','execute_action_internal','execute_entry']:
+for name in ['exec_cli_bound','ts_action_exec_gpio','ts_action_exec_set_var','execute_action_internal','execute_entry']:
     match=re.search(r'^(?:static )?[^\n;]+\b'+name+r'\([^;]+?\)\s*\{',action,re.M)
     assert match,name
     parts.append(action[match.start():action.index('\n}',match.start())+2])
@@ -180,7 +180,7 @@ parts=[]
 if os.environ.get('EXPORT_API_TEST_SOURCE'):
     match=re.search(r'^static const char \*action_type_to_string\([^;]+?\)\s*\{',api,re.M);assert match
     parts.append(api[match.start():api.index('\n}',match.start())+2])
-for name in ['api_config_status','api_config_refresh','api_config_backup','config_operation',
+for name in ['api_automation_test_gpio','api_config_status','api_config_refresh','api_config_backup','config_operation',
              'api_config_preview','api_config_apply','api_config_enable','api_automation_reload',
              'trigger_reject_token','trigger_reject_code','api_automation_rules_list','api_automation_rules_trigger','action_execute_failure','api_automation_actions_execute']:
     match=re.search(r'^(?:static )?[^\n;]+\b'+name+r'\([^;]+?\)\s*\{',api,re.M)
@@ -200,6 +200,7 @@ Path(sys.argv[1],'config_api.inc').write_text('\n'.join(parts))
 
 PY
 cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/stubs -Itests/runtime/storage_stubs -Icomponents/ts_automation/include \
+  -Icomponents/ts_console/include -idirafter tests/ws_subscriptions/stubs \
   -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/src -Icomponents/ts_security/include \
   -Icomponents/ts_core/ts_config/include \
   -Icomponents/ts_storage/include \

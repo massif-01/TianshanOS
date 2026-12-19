@@ -241,6 +241,7 @@ esp_err_t ts_console_exec(const char *cmdline, ts_cmd_result_t *result);
  * executing task, never to an unrelated UART/API producer. */
 typedef struct {
     bool remote;
+    bool scheduled_ssh; /**< Internal rule execution only. Never accepted from a client. */
     bool (*cancelled)(void *);
     ts_console_output_cb_t output;
     void *user_data;
@@ -248,6 +249,12 @@ typedef struct {
 esp_err_t ts_console_exec_with_context(const char *cmdline, ts_cmd_result_t *result,
                                      const ts_console_exec_context_t *context);
 const ts_console_exec_context_t *ts_console_current_context(void);
+
+static inline bool ts_console_is_scheduled_ssh(void)
+{
+    const ts_console_exec_context_t *ctx = ts_console_current_context();
+    return ctx && !ctx->remote && ctx->scheduled_ssh;
+}
 
 
 /**

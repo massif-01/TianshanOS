@@ -7,6 +7,12 @@ esp_err_t ts_maintenance_init(void);
 bool ts_maintenance_locked(void);
 esp_err_t ts_maintenance_set(bool locked);
 
+/* RM01 USB mux selectors must be controlled by the mux driver while locked. */
+static inline bool ts_maintenance_blocks_gpio(int pin)
+{
+    return (pin == 8 || pin == 48) && ts_maintenance_locked();
+}
+
 static inline bool ts_maintenance_blocks_api(const char *name)
 {
     if (!ts_maintenance_locked()) return false;

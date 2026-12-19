@@ -207,6 +207,7 @@ static int register_one(const char *name) {ts_console_cmd_t c={.command=name,.fu
 int ts_console_register_builtin_cmds(void) {assert(register_one("help")==ESP_OK);return register_one("version");}
 static int ts_cmd_register_all(void) {return register_one("service");}
 static int esp_console_run(const char *line,int *result) {
+    assert(ts_console_is_scheduled_ssh()==!strcmp(line,"fixture-scheduled"));
     snprintf(last_command,sizeof(last_command),"%s",line);*result=0;++commands;
     if(!strcmp(line,"self-stop"))assert(ts_service_stop(console_service)==ESP_OK);
     else if(!strcmp(line,"self-restart"))assert(ts_service_restart(console_service)==ESP_OK);
@@ -254,6 +255,12 @@ int main(void) {
     ts_service_def_t definition={.name="console",.capabilities=TS_SERVICE_CAP_RESTARTABLE,.init=console_service_init,.start=console_service_start,.stop=console_service_stop};
     assert(ts_service_register(&definition,&console_service)==ESP_OK);assert(ts_service_start(console_service)==ESP_OK);
     command("help\r");assert(!strcmp(last_command,"help"));int count=ts_console_get_cmd_count();assert(count==3);
+    ts_console_exec_context_t scheduled={.scheduled_ssh=true};
+    assert(ts_console_exec_with_context("fixture-scheduled",NULL,&scheduled)==ESP_OK);
+    assert(!ts_console_is_scheduled_ssh());
+    scheduled.remote=true;
+    assert(ts_console_exec_with_context("fixture-remote",NULL,&scheduled)==ESP_OK);
+    assert(ts_console_exec("fixture-local",NULL)==ESP_OK);
     for(int i=0;i<3;i++){assert(ts_service_restart(console_service)==ESP_OK);command("version\n");}
     assert(console_sdk_initializations==1&&registrations==3&&driver_installs==1&&ts_console_get_cmd_count()==count);
     int used=consumed;feed("he");WAIT_UNTIL(consumed>=used+2);int reads=uart_reads;WAIT_UNTIL(uart_reads>=reads+2);

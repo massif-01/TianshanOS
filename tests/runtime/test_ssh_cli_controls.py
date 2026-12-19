@@ -33,7 +33,9 @@ code = RTOS + r'''
 #ifndef ESP_ERR_NOT_ALLOWED
 #define ESP_ERR_NOT_ALLOWED 0x10d
 #endif
-#define ts_maintenance_locked() 0
+static bool locked,scheduled;
+#define ts_maintenance_locked() locked
+#define ts_console_is_scheduled_ssh() scheduled
 #define ts_maintenance_blocks_api(name) 0
 
 
@@ -224,6 +226,20 @@ static void check_known(void) {ts_api_result_t r={0};
     assert(api_hosts_list(NULL,&r)==ESP_OK);ts_api_result_free(&r);assert(command(registered_hosts,"hosts --clear")==1&&ts_known_hosts_count()==1);assert(command(registered_hosts,"hosts --clear --yes")==0&&ts_known_hosts_count()==0);assert(command(registered_hosts,"hosts --clear --yes")==0);assert(ts_known_hosts_deinit()==ESP_OK);puts("PASS actual known-host UI API: uninitialized/listed rows/allocation failure/retry; stored h_ key and confirmed CLI clear");}
 static void check_deployed(void) {remote_reset("ssh-ed25519 OTHER retained\n");strcpy(deployed_rows[0].id,"fixture-host");deployed_view.document.hosts=deployed_rows;deployed_view.document.host_count=1;assert(command(registered_hosts,"hosts --deployed")==0);assert(command(registered_hosts,"hosts --deployed --clear")==1&&!collection_replaces&&ts_ssh_hosts_config_count()==1);assert(command(registered_hosts,"hosts --deployed --clear --yes")==0&&collection_replaces==1&&ts_ssh_hosts_config_count()==0);assert(command(registered_hosts,"hosts --deployed")==0);assert(command(registered_hosts,"hosts --deployed --clear --yes")==0&&collection_replaces==1&&!view_readers);char *remote=read_file("remote/.ssh/authorized_keys");assert(!strcmp(remote,"ssh-ed25519 OTHER retained\n")&&!remote_calls);free(remote);puts("PASS actual frozen view count, original clear confirmation and empty collection");}
 static void check_auth(void) {
+    locked=true;scheduled=false;
+    const char *test="ssh --host fixture.invalid --user fixture --keyid synthetic-key --test";
+    const char *run="ssh --host fixture.invalid --user fixture --keyid synthetic-key --exec normal";
+    int initial=api_calls;
+    assert(command(registered_ssh,test)==1&&command(registered_ssh,run)==1&&api_calls==initial);
+    scheduled=true;expected_auth=1;
+    assert(command(registered_ssh,test)==0&&command(registered_ssh,run)==0&&api_calls==initial+2);
+    assert(command(registered_ssh,"ssh --host fixture.invalid --user fixture --keyid synthetic-key --shell --test")==1);
+    assert(command(registered_ssh,"ssh --host fixture.invalid --user fixture --keyid synthetic-key --forward L123:fixture:22 --exec normal")==1);
+    assert(command(registered_ssh,"ssh --keygen --test")==1);
+    assert(command(registered_ssh,"ssh --copyid --test")==1);
+    assert(command(registered_ssh,"ssh --revoke --test")==1);
+    assert(api_calls==initial+2 && !sessions && keys_loaded==keys_freed);
+    locked=false;scheduled=false;
     const char *modes[]={"--exec normal","--test"};
     for(int i=0;i<2;i++)for(int kind=0;kind<3;kind++){expected_auth=kind;char cmd[256];snprintf(cmd,sizeof(cmd),"ssh --host fixture.invalid --user fixture %s %s",kind==0?"--password synthetic-password":kind==1?"--keyid synthetic-key":"--key /fixture/key.pem",modes[i]);assert(command(registered_ssh,cmd)==0);cJSON *p=cJSON_Parse(last_api);assert(p);assert(cJSON_HasObjectItem(p,kind==0?"password":kind==1?"keyid":"keypath"));cJSON_Delete(p);assert(!sessions&&keys_loaded==keys_freed);}
     ssh_auth_info_t auth={.password="synthetic-password",.key_path="/fixture/key.pem"};expected_auth=0;assert(do_ssh_exec("fixture.invalid",22,"fixture",&auth,"printf normal",10,false)==0&&strstr(last_api,"password")&&!strstr(last_api,"keypath"));assert(do_ssh_test("fixture.invalid",22,"fixture",&auth,10)==0&&strstr(last_api,"password")&&!strstr(last_api,"keypath"));auth.password=NULL;expected_auth=2;assert(do_ssh_test("fixture.invalid",22,"fixture",&auth,10)==0&&strstr(last_api,"keypath"));
