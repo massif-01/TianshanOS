@@ -12249,6 +12249,12 @@ function securityReadProblem(error) {
     return 'unavailable';
 }
 
+const lockErrors = {
+    lock_save_failed: 'lockNotSaved',
+    usb_read_failed: 'lockUsbRead',
+    usb_switch_failed: 'lockUsbSwitch'
+};
+
 function securityFailure(error, operation, fallback, host) {
     const reason=error?.rawMessage;
     const status=error?.httpStatus;
@@ -12259,6 +12265,7 @@ function securityFailure(error, operation, fallback, host) {
     else if (reason==='license_required') message='hostLicense';
     else if (reason==='https_required') message='secureFirst';
     else if (reason==='invalid_host') message='invalidHost';
+    else if (Object.hasOwn(lockErrors,reason)) message=lockErrors[reason];
     else if (reason==='lock_update_failed') message=host?'lockFirst':'lockSave';
     else if (reason==='storage_failed') message='certSave';
     else if (reason==='no_memory') message='limited';
@@ -12302,7 +12309,7 @@ function secSwitch(id, on, label, disabled = false) {
 }
 
 function canDeliver(v, targets) {
-    return api.isRoot() && v.lockKnown && targets.length>0 &&
+    return api.isRoot() && v.lockKnown && !v.lockIssue && targets.length>0 &&
         targets.every(h=>vaultGranted(h) && agentReady(v.hosts[h]) && !v.uncertain.has(h)) &&
         targets.some(h=>v.hosts[h].encrypted);
 }
@@ -12314,7 +12321,7 @@ function drawVault(v) {
     const records=targets.map(h=>v.hosts[h]);
     const count=records.filter(s=>s?.encrypted).length;
     const checking=records.some(s=>s===undefined);
-    const locked=v.lockKnown && maintenanceLocked && targets.length>0;
+    const locked=v.lockKnown && maintenanceLocked && !v.lockIssue && targets.length>0;
     const delivered=locked && records.every(s=>s?.ssh_restricted===true);
     const partial=locked && !delivered && !securityOp && !checking && records.some(s=>s?.ssh_restricted);
     const pending=h=>deviceLicense?.features?.some(f=>f.id===vaultProducts[h].id && f.state==='pending_os_upgrade');
@@ -12602,18 +12609,32 @@ function securityPopup(v, width, title, body, foot) {
     modal.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();modal.remove();}};
     return modal;
 }
+function applyLock(v,state) {
+    const issue=state.complete===false ? lockErrors[state.reason] : null;
+    const changed=!v.lockKnown || maintenanceLocked!==state.locked || v.lockIssue!==issue;
+    maintenanceLocked=state.locked;
+    v.lockKnown=true;
+    v.lockProblem=null;
+    v.lockIssue=issue;
+    if(changed){drawSsh(v);drawVault(v);}
+}
+
 async function setLock(v, password) {
     if (!api.isRoot() || !v.lockKnown || v.lockPending || securityOp || !activeSecurity(v)) return false;
     v.lockPending=true;
+    v.readingLock=null;
     try {
         const state=await secRequest('security/lock',password===undefined?'lock':'unlock:'+password);
         if (!activeSecurity(v)) return false;
         if (state.locked!==(password===undefined)) throw new Error('state');
-        maintenanceLocked=state.locked;
-        drawSsh(v);drawVault(v);
+        applyLock(v,state);
         return true;
     } catch (error) {
-        if (activeSecurity(v)) showToast(securityFailure(error,password===undefined?'lockAction':'unlockAction','lockUnknown'),'error');
+        if (activeSecurity(v)) {
+            showToast(securityFailure(error,password===undefined?'lockAction':'unlockAction','lockUnknown'),'error');
+            v.lockPending=false;
+            await readLock(v);
+        }
         return false;
     } finally {v.lockPending=false;}
 }
@@ -12657,17 +12678,19 @@ function drawSsh(v) {
     const locked=maintenanceLocked, blocked=!canManageConnections(v);
     const el=v.page.querySelector('#sec-ssh-lock');
     const retry=v.lockProblem==='unavailable';
-    const lockState=v.lockKnown ? locked?'locked':'unlocked' : v.lockProblem||'check';
-    const switchRow=retry ? `<button class="btn sm" id="retry-lock">${secText('retry')}</button>` :
-        `<span class="state ${v.lockKnown ? locked?'active':'ok' : ''}">${secText(lockState)}</span>`+
-        secSwitch('sw-admin-lock',v.lockKnown && locked,'lock',!v.lockKnown || !api.isRoot());
-    el.innerHTML=secSummary('ssh','sshNote',v.lockKnown?secDot(secText(lockState),locked?'accent':'ok'):'')+
+    const incomplete=v.lockKnown && v.lockIssue;
+    const lockState=v.lockKnown ? incomplete?'lockIncomplete':locked?'locked':'unlocked' : v.lockProblem||'check';
+    const retryButton=`<button class="btn sm" id="retry-lock">${secText('retry')}</button>`;
+    const status=incomplete && api.isRoot() ? retryButton :
+        `<span class="state ${v.lockKnown ? locked?'active':'ok' : ''}">${secText(lockState)}</span>`;
+    const switchRow=retry ? retryButton : status+secSwitch('sw-admin-lock',v.lockKnown && locked,'lock',!v.lockKnown || !api.isRoot());
+    el.innerHTML=secSummary('ssh','sshNote',v.lockKnown?secDot(secText(lockState),incomplete?'warn':locked?'accent':'ok'):'')+
         `<div class="sec-group-body"><div class="sec-stack">${grp(
-            row(secText('lock'),switchRow,secText(retry?'lockRetry':'lockNote'))+hostRows())}
+            row(secText('lock'),switchRow,secText(retry?'lockRetry':incomplete||'lockNote'))+hostRows())}
             <div class="acts"><button class="btn sm" id="btn-keys-modal" ${blocked?'disabled':''}>${secIcon('key')}${secText('details')}</button></div>
             </div></div>`;
     el.querySelector('#sw-admin-lock')?.addEventListener('click',()=>locked?askUnlock(v):setLock(v));
-    el.querySelector('#retry-lock')?.addEventListener('click',()=>readLock(v));
+    el.querySelector('#retry-lock')?.addEventListener('click',()=>incomplete?setLock(v):readLock(v));
     const detail=v.page.querySelector('#sec-ssh-trust');
     el.querySelector('#btn-keys-modal').onclick=()=>{
         if(!canManageConnections(v))return;
@@ -12678,22 +12701,20 @@ function drawSsh(v) {
     if (blocked) detail.classList.add('hidden');
 }
 async function readLock(v) {
-    if (!activeSecurity(v) || v.readingLock) return;
-    v.readingLock=true;
+    if (!activeSecurity(v) || v.lockPending || v.readingLock) return;
+    const request=v.readingLock=secRequest('security/lock');
     try {
-        const state=await secRequest('security/lock');
-        if (!activeSecurity(v) || v.lockPending) return;
+        const state=await request;
+        if (!activeSecurity(v) || v.readingLock!==request) return;
         if (typeof state.locked!=='boolean') throw new Error('state');
-        const changed=maintenanceLocked!==state.locked || !v.lockKnown;
-        maintenanceLocked=state.locked;v.lockKnown=true;v.lockProblem=null;
-        if(changed){drawSsh(v);drawVault(v);}
+        applyLock(v,state);
     } catch (error) {
-        if (!activeSecurity(v) || v.lockPending) return;
+        if (!activeSecurity(v) || v.readingLock!==request) return;
         v.lockKnown=false;
         v.lockProblem=securityReadProblem(error);
         drawSsh(v);
         drawVault(v);
-    } finally {v.readingLock=false;}
+    } finally {if(v.readingLock===request)v.readingLock=null;}
 }
 async function readHttps(v,resume) {
     if (!activeSecurity(v) || v.readingHttps) return;

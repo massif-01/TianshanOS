@@ -891,7 +891,7 @@ static esp_err_t api_automation_test_gpio(const cJSON *params, ts_api_result_t *
         }
     };
 
-    if (ts_maintenance_blocks_gpio(action.gpio.pin)) {
+    if (ts_rm01_usb_selector(action.gpio.pin)) {
         ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "no_permission");
         return ESP_ERR_NOT_ALLOWED;
     }

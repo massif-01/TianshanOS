@@ -7,14 +7,18 @@
 esp_err_t ts_maintenance_init(void);
 bool ts_maintenance_locked(void);
 uint32_t ts_maintenance_generation(void);
+// Serialize USB routing and a maintenance transition, including its verification.
+void ts_maintenance_enter(void);
+void ts_maintenance_leave(void);
+bool ts_maintenance_saved(void);
 esp_err_t ts_maintenance_set(bool locked);
 
-/* RM01 USB mux selectors must be controlled by the mux driver while locked. */
+/* RM01 dedicates both selectors to its USB driver, even when unlocked. */
 #define TS_RM01_USB_SEL0 8
 #define TS_RM01_USB_SEL1 48
-static inline bool ts_maintenance_blocks_gpio(int pin)
+static inline bool ts_rm01_usb_selector(int pin)
 {
-    return (pin == TS_RM01_USB_SEL0 || pin == TS_RM01_USB_SEL1) && ts_maintenance_locked();
+    return pin == TS_RM01_USB_SEL0 || pin == TS_RM01_USB_SEL1;
 }
 
 static inline bool ts_maintenance_blocks_api(const char *name)

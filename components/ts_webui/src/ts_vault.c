@@ -230,9 +230,12 @@ esp_err_t ts_web_vault_handler(ts_http_request_t *r, void *ctx)
     if (!target) return ts_http_send_error(r,400,"invalid_host");
     if (!target->active()) return ts_http_send_error(r,403,"license_required");
     if (!ts_web_job_begin()) return ts_http_send_error(r,409,"busy");
-    if (op==V_LOCKDOWN && ts_web_set_lock(true)!=ESP_OK) {
-        ts_web_job_end();
-        return ts_http_send_error(r,500,"lock_update_failed");
+    if (op==V_LOCKDOWN) {
+        const char *error=ts_web_lock_for_delivery();
+        if (error) {
+            ts_web_job_end();
+            return ts_http_send_error(r,500,error);
+        }
     }
     vault_job_t *job=heap_caps_calloc(1,sizeof(*job),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if (job) {

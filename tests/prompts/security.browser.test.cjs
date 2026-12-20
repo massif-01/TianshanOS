@@ -410,3 +410,43 @@ test('Remote access handles empty lists, long labels and keyboard navigation in 
         await page.close();
     }
 });
+
+test('Incomplete lock stays restricted, retries the write and clears a resolved USB error', async t => {
+    const fx = await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    t.after(() => fx.stop());
+    const browser = await chromium.launch({channel:'chrome'});
+    t.after(() => browser.close());
+    const page = await browser.newPage({viewport:{width:390,height:844}, reducedMotion:'reduce'});
+    page.setDefaultTimeout(5500);
+    let reason=null,locked=false,attempts=0;
+    await page.route('**/api/v1/security/lock',route=>{
+        if(route.request().method()==='POST'){
+            assert.equal(route.request().postData(),'lock');
+            locked=true;
+            reason=++attempts===1?'lock_save_failed':null;
+            if(reason)return route.fulfill({status:500,json:{error:reason}});
+        }
+        return route.fulfill({json:{code:0,data:{locked,complete:!reason,reason}}});
+    });
+    await page.goto(pageUrl(fx.origin,'/security',{lang:'zh-CN'}));
+    const card=page.locator('#sec-ssh-lock');
+    await card.locator('summary').getByText('未锁定',{exact:true}).click();
+    await page.click('#sw-admin-lock');
+    await card.locator('summary').getByText('锁定未完成').waitFor();
+    assert(await page.isDisabled('#btn-keys-modal'));
+    assert.match(await card.innerText(),/重启/);
+    await page.click('#retry-lock');
+    await card.locator('summary').getByText('已锁定',{exact:true}).waitFor();
+    assert.equal(attempts,2);
+    reason='usb_read_failed';
+    await page.reload();
+    await card.locator('summary').getByText('锁定未完成').waitFor();
+    if(!await card.evaluate(el=>el.open))await card.locator('summary').click();
+    await card.getByText(/无法确认 USB/).waitFor();
+    assert(await page.isDisabled('#btn-keys-modal'));
+    if(process.env.SECURITY_PREVIEW)await card.screenshot({path:process.env.SECURITY_PREVIEW+'/incomplete.png'});
+    reason=null;
+    await card.locator('summary').getByText('已锁定',{exact:true}).waitFor({timeout:12000});
+    assert.equal(attempts,2);
+    assert.equal(await page.locator('#retry-lock').count(),0);
+});

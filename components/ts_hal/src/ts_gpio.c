@@ -295,7 +295,7 @@ ts_gpio_handle_t ts_gpio_create_raw(int gpio_num, const char *owner)
  * the USB mux) operate via ts_gpio_set_level after checking the target. */
 esp_err_t ts_gpio_drive_output(int pin, int level, bool configure)
 {
-    if (ts_maintenance_blocks_gpio(pin)) return ESP_ERR_NOT_ALLOWED;
+    if (ts_rm01_usb_selector(pin)) return ESP_ERR_NOT_ALLOWED;
     esp_err_t ret = gpio_set_level(pin, level);
     if (ret != ESP_OK || !configure) return ret;
     gpio_config_t output = {
@@ -325,7 +325,8 @@ esp_err_t ts_gpio_configure(ts_gpio_handle_t handle, const ts_gpio_config_t *con
      */
     if (is_output && config->initial_level >= 0) {
         int level = config->invert ? !config->initial_level : config->initial_level;
-        gpio_set_level(handle->gpio_num, level);  // 先设置电平
+        esp_err_t err = gpio_set_level(handle->gpio_num, level);
+        if (err != ESP_OK) return err;
     }
     
     gpio_config_t io_conf = {

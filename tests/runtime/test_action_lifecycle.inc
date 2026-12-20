@@ -39,12 +39,13 @@ static void maintenance_action_cases(void)
     ts_auto_action_gpio_t pin={.pin=10};
     assert(ts_action_exec_gpio(&pin,&result)==ESP_OK && pin_writes==1);
     maintenance_locked=false;
-    pin.pin=8;pin.pulse_ms=5;delay_hook=lock_during_pulse;
-    assert(ts_action_exec_gpio(&pin,&result)==ESP_ERR_NOT_ALLOWED && pin_writes==2);
+    pin.pin=8;pin.pulse_ms=5;
+    assert(ts_action_exec_gpio(&pin,&result)==ESP_ERR_NOT_ALLOWED && pin_writes==1);
+    assert(ts_gpio_drive_output(48,1,true)==ESP_ERR_NOT_ALLOWED && pin_writes==1);
+    pin.pin=10;delay_hook=lock_during_pulse;
+    assert(ts_action_exec_gpio(&pin,&result)==ESP_OK && pin_writes==3);
     assert(maintenance_locked);
     maintenance_locked=false;
-    pin.pulse_ms=0;
-    assert(ts_action_exec_gpio(&pin,&result)==ESP_OK && pin_writes==3);
     vSemaphoreDelete(s_ctx->stats_mutex);s_ctx->stats_mutex=NULL;
     puts("PASS mux protection: test API, action, pulse lock transition, other GPIO and unlock");
 
