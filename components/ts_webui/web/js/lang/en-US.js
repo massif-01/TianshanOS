@@ -54,6 +54,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         certGenerate: "The device could not generate a certificate. Check the device address and try again.",
         certSave: "The device could not save the certificate. Check its available storage.",
         limited: "The device is short of memory. Try again later to {action}.",
+        switchManual: "The device is switching access modes. Open the new address in your browser.",
         tlsUnknown: "Could not confirm the request to {action}. Reconnect and check secure access.",
         licenseRead: "Cannot read the licenses. Check the connection to the device and refresh.",
         licensePreview: "Cannot check the license. Check the device connection and select the file again.",

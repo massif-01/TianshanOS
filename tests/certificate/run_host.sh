@@ -10,8 +10,10 @@ if [[ -z "${CERT_MBEDTLS_BUILD:-}" ]]; then
     make -s -C "$CERT_MBEDTLS_BUILD/library" -j4 libmbedx509.a libmbedcrypto.a
 fi
 sed -n '/^#define CERT_LIMIT/,$p' components/ts_net/src/ts_https_server.c > "$TS_TEST_BUILD_ROOT/transport.inc"
-cc -DCONFIG_MBEDTLS_KEY_EXCHANGE_RSA=1 -DCONFIG_MBEDTLS_SSL_PROTO_TLS1_2=1 -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined \
-    -I"$TS_TEST_BUILD_ROOT" -I"$src/include" tests/certificate/test_transport.c \
-    "$CERT_MBEDTLS_BUILD/library/libmbedx509.a" "$CERT_MBEDTLS_BUILD/library/libmbedcrypto.a" -o "$TS_TEST_BUILD_ROOT/transport"
-"$TS_TEST_BUILD_ROOT/transport"
+for port in 80 8080; do
+    cc -DCONFIG_TS_NET_HTTP_PORT="$port" -DCONFIG_MBEDTLS_KEY_EXCHANGE_RSA=1 -DCONFIG_MBEDTLS_SSL_PROTO_TLS1_2=1 -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined \
+        -I"$TS_TEST_BUILD_ROOT" -I"$src/include" tests/certificate/test_transport.c \
+        "$CERT_MBEDTLS_BUILD/library/libmbedx509.a" "$CERT_MBEDTLS_BUILD/library/libmbedcrypto.a" -o "$TS_TEST_BUILD_ROOT/transport"
+    "$TS_TEST_BUILD_ROOT/transport"
+done
 bash tests/certificate/test_service_stop.sh --current-only

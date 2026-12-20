@@ -19,7 +19,7 @@
 typedef int esp_err_t, nvs_handle_t, ts_perm_level_t;
 typedef void *httpd_handle_t;
 typedef void *TaskHandle_t;
-typedef struct { unsigned max_open_sockets,stack_size; } httpd_config_t;
+typedef struct { unsigned max_open_sockets,stack_size,server_port; } httpd_config_t;
 typedef struct {
     httpd_config_t httpd;
     unsigned port_secure, tls_handshake_timeout_ms;
@@ -90,12 +90,18 @@ static int ts_security_load_key(const char *key,void *p,size_t *n){
     *n=lengths[i];memcpy(p,keys[i],*n);return ESP_OK;
 }
 static int http,tls;
+static unsigned listener_port_seen;
 static httpd_handle_t current;
 static void *httpd_get_global_transport_ctx(void *h){return h==&tls?h:NULL;}
-static int httpd_start(void **h,httpd_config_t *cfg){assert(!current);*h=&http;return ESP_OK;}
+static int httpd_start(void **h,httpd_config_t *cfg){
+    assert(!current && cfg->server_port==CONFIG_TS_NET_HTTP_PORT);
+    listener_port_seen=cfg->server_port;
+    *h=&http;return ESP_OK;
+}
 static int httpd_ssl_start(void **h,httpd_ssl_config_t *cfg){
     assert(!current && cfg->port_secure==443 && cfg->httpd.max_open_sockets==4);
     if(fail_start){fail_start=false;return ESP_FAIL;}
+    listener_port_seen=cfg->port_secure;
     *h=&tls;return ESP_OK;
 }
 static time_t device_time, firmware_day;
@@ -104,13 +110,24 @@ static time_t device_time, firmware_day;
 #include "transport.inc"
 #undef time
 static int restart(void){
-    httpd_config_t config={0};
+    httpd_config_t config={.server_port=80}; // SDK default before applying the WebUI configuration.
     current=NULL;
     return ts_web_listener_start(&current,&config);
 }
 static int change(char *body,size_t n){
     request r={current};ts_http_request_t req={&r,body,n};
-    status=0;ts_web_tls_configure(&req,restart);return status;
+    bool off=n==3 && !memcmp(body,"off",3);
+    bool rolls_back=fail_start;
+    status=0;ts_web_tls_configure(&req,restart);
+    if(status==200){
+        char expected[128];
+        unsigned target=off?CONFIG_TS_NET_HTTP_PORT:443;
+        snprintf(expected,sizeof(expected),"{\"code\":0,\"data\":{\"switching\":true,\"target_scheme\":\"%s\",\"target_port\":%u}}",
+                 off?"http":"https",target);
+        assert(!strcmp(response,expected));
+        if(!rolls_back)assert(target==listener_port_seen);
+    }else assert(!strstr(response,"target_port"));
+    return status;
 }
 static void check_validity(const material_t *pair, time_t expected){
     mbedtls_x509_crt cert;mbedtls_x509_crt_init(&cert);
@@ -255,5 +272,6 @@ int main(void){
     assert(change(off,3)==200 && current==&http && !expiry[0]);
     keys[1][0]=0;
     assert(change(on,4)==200 && current==&tls && mode==1 && expiry[0]);
+    printf("PASS matching listener and redirect ports HTTP %d / HTTPS 443\n",CONFIG_TS_NET_HTTP_PORT);
     puts("PASS single listener, P-256, re-enable, renewal, rollback, key mismatch, upload, busy and damaged storage");
 }

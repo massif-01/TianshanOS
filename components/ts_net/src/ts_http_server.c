@@ -87,9 +87,6 @@ esp_err_t ts_http_server_start(void)
     if (s_server) return ESP_OK;
     
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-#ifdef CONFIG_TS_NET_HTTP_PORT
-    config.server_port = CONFIG_TS_NET_HTTP_PORT;
-#endif
     config.open_fn = session_open;
     config.ctrl_port = 32768;
     config.max_uri_handlers = MAX_ROUTES;
@@ -114,8 +111,7 @@ esp_err_t ts_http_server_start(void)
     esp_err_t ret = ts_web_listener_start(&started, &config);
     if (ret == ESP_OK) {
         s_server = started;
-        if (ts_web_is_secure(started)) TS_LOGI(TAG, "HTTPS server started on port 443");
-        else TS_LOGI(TAG, "HTTP server started on port %u", config.server_port);
+        TS_LOGI(TAG, "%s server started on port %u", ts_web_is_secure(started) ? "HTTPS" : "HTTP", config.server_port);
     }
     return ret;
 }

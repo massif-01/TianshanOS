@@ -236,6 +236,18 @@ bool ts_web_is_secure(httpd_handle_t handle)
     return handle && httpd_get_global_transport_ctx(handle) != NULL;
 }
 
+// The listener and the browser must use the same destination.
+static unsigned web_port(bool secure)
+{
+    if (secure) return 443;
+#ifdef CONFIG_TS_NET_HTTP_PORT
+    return CONFIG_TS_NET_HTTP_PORT;
+#else
+    const httpd_config_t defaults = HTTPD_DEFAULT_CONFIG();
+    return defaults.server_port;
+#endif
+}
+
 esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
 {
     uint8_t slot = 0;
@@ -255,6 +267,7 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
         slot=0;
     }
     if (slot > 2) return ESP_ERR_INVALID_STATE;
+    config->server_port = web_port(slot != 0);
     esp_err_t e;
     if (!slot) {
         e = httpd_start(out,config);
@@ -284,7 +297,7 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
         tls.httpd = *config;
         tls.httpd.max_open_sockets = 4;
         tls.httpd.stack_size = 10240;
-        tls.port_secure = 443;
+        tls.port_secure = config->server_port;
         tls.tls_handshake_timeout_ms = 5000;
         tls.servercert = p->cert;
         tls.servercert_len = strlen((char *)p->cert)+1;
@@ -404,7 +417,11 @@ esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
     if (change) {
         *change=(change_t){(restart_fn)ctx,slot};
         if (xTaskCreate(switch_listener,"web_change",10240,change,4,&task)==pdPASS) {
-            esp_err_t sent=ts_http_send_json(r,200,"{\"code\":0,\"data\":{\"switching\":true}}");
+            char response[112];
+            snprintf(response,sizeof(response),
+                "{\"code\":0,\"data\":{\"switching\":true,\"target_scheme\":\"%s\",\"target_port\":%u}}",
+                slot ? "https" : "http",web_port(slot != 0));
+            esp_err_t sent=ts_http_send_json(r,200,response);
             xTaskNotifyGive(task);
             return sent;
         }

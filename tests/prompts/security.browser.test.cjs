@@ -25,7 +25,9 @@ test('Security page keeps host keys, operations, login and delivery separate', a
         if (path === 'license/status') {
             data = {result:'TS_LIC_OK',vault_agx_active:licensed,vault_lpmu_active:licensed,device_binding:'TSD1-TEST-ONLY', os_version:'0.7.3',
                 identity:{status:'registered',model_no:'RM-01',sn:'TEST-01',manufactured_on:'2026-12-10',issued_at:'2026-12-19'},features:licensed?[{id:'tti.1',name:'TTI 智能温控',state:'active',min_os_version:'0.7.2',issued_at:'2026-12-18'},{id:'vault.agx.1',state:'active',name:'vault.agx.1',min_os_version:'0.7.3',issued_at:'2026-12-19'},{id:'vault.lpmu.1',state:'active',name:'vault.lpmu.1',min_os_version:'0.7.3',issued_at:'2026-12-19'}]:[]};
-        } else if (path === 'security/https') data = {source:'self',enabled:url.protocol==='https:',expiry:'2029-12-19'};
+        } else if (path === 'security/https') data = request.method()==='POST'
+            ? {switching:true,target_scheme:'https',target_port:443}
+            : {source:'self',enabled:url.protocol==='https:',expiry:'2029-12-19'};
         else if (path === 'security/lock') {
             if (request.method()==='POST') locked=request.postData()!=='unlock:fixture';
             data={locked,complete:true};
@@ -605,4 +607,45 @@ test('A one-time result belongs to the initiating session and computer, not a ca
         assert.deepEqual(writes,[[endpoint,host]]);
         assert.deepEqual(errors,[]);
     });
+});
+
+test('HTTPS switch uses the device port, preserves the hostname and never guesses a legacy port',async t=>{
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    t.after(()=>fx.stop());
+    const browser=await chromium.launch({channel:'chrome'});
+    t.after(()=>browser.close());
+    for(const [host,port] of [['controller.invalid',80],['127.0.0.1',8080],['controller.invalid',8080],['controller.invalid',null]]){
+        const page=await browser.newPage({reducedMotion:'reduce'});
+        page.setDefaultTimeout(6000);
+        const writes=[];
+        await page.route('**/*',async route=>{
+            const req=route.request(),url=new URL(req.url());
+            if(url.pathname==='/api/v1/security/https'){
+                if(req.method()==='GET')return route.fulfill({json:{code:0,data:{enabled:url.protocol==='https:',source:'self'}}});
+                writes.push(req.postData());
+                const data=port?{switching:true,target_scheme:'http',target_port:port}:{switching:true};
+                return route.fulfill({json:{code:0,data}});
+            }
+            return route.fulfill({response:await route.fetch({url:fx.origin+url.pathname+url.search})});
+        });
+        await page.goto(pageUrl('https://'+host,'/security',{lang:port?'en-US':'zh-CN'}));
+        await page.locator('#sec-https summary').click();
+        await page.click('#sw-https:enabled');
+        if(port){
+            const origin='http://'+host+(port===80?'':':'+port);
+            await page.waitForURL(u=>u.origin===origin && u.hash.startsWith('#/security'));
+            await page.locator('#login-modal:not(.hidden)').waitFor();
+            assert(!page.url().includes('local-fixture'));
+            await page.fill('#login-form input[type=text]','root');
+            await page.fill('#login-form input[type=password]','fixture');
+            await page.click('#login-form button[type=submit]');
+            await page.locator('#sw-https[aria-checked=false]').waitFor({state:'attached'});
+            assert.equal(new URL(page.url()).origin,origin);
+        }else{
+            await page.getByText(/正在切换.*手动访问/).waitFor();
+            assert.equal(new URL(page.url()).protocol,'https:');
+        }
+        assert.deepEqual(writes,['off']);
+        await page.close();
+    }
 });

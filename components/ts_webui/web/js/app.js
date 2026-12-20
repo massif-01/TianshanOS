@@ -12537,10 +12537,11 @@ async function changeTransport(v, body, resume='') {
     if (!activeSecurity(v) || !api.isRoot() || v.switching || securityOp) return;
     v.switching=true;
     try {
-        await secRequest('security/https',body);
+        const {target_scheme,target_port}=await secRequest('security/https',body);
+        if (!target_scheme || !target_port) return showToast(secText('switchManual'),'info');
         const url=new URL(location.href);
-        url.protocol=body==='off'?'http:':'https:';
-        url.port='';
+        url.protocol=target_scheme+':';
+        url.port=String(target_port);
         url.hash='/security?'+new URLSearchParams({
             ...(url.origin !== location.origin ? {reauth:'1'} : {}),
             ...(resume ? {resume:vaultProducts[resume]?.resume || resume} : {})

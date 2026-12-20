@@ -54,6 +54,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         certGenerate: "自签名证书生成失败，请核对设备地址后重试。",
         certSave: "设备无法保存证书，请检查可用存储空间。",
         limited: "设备可用内存不足，暂时无法{action}。请稍后重试。",
+        switchManual: "设备正在切换访问方式，请手动访问切换后的地址。",
         tlsUnknown: "未能确认是否已{action}，请重新连接设备后查看安全访问状态。",
         licenseRead: "暂时无法读取功能授权，请检查与设备的连接后刷新页面。",
         licensePreview: "无法核对授权文件，请检查与设备的连接后重新选择文件。",
