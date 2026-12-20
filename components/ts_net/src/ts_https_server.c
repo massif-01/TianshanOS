@@ -124,7 +124,7 @@ static bool server_usage(const mbedtls_x509_crt *crt, bool installed)
     return false;
 }
 
-static bool validate_pair(material_t *p, char *date, bool installed, bool *wrong_usage)
+static bool validate_pair(material_t *p, char *date, bool installed, const char **reason)
 {
     if (!memchr(p->cert,0,sizeof(p->cert)) || !memchr(p->key,0,sizeof(p->key))) return false;
     mbedtls_x509_crt crt;
@@ -133,11 +133,17 @@ static bool validate_pair(material_t *p, char *date, bool installed, bool *wrong
     mbedtls_pk_init(&key);
     bool ok = !mbedtls_x509_crt_parse(&crt,p->cert,strlen((char *)p->cert)+1) &&
         !mbedtls_pk_parse_key(&key,p->key,strlen((char *)p->key)+1,NULL,0,rng,NULL) &&
-        !mbedtls_pk_check_pair(&crt.pk,&key,rng,NULL) &&
-        ((mbedtls_pk_can_do(&key,MBEDTLS_PK_ECDSA) && mbedtls_pk_get_bitlen(&key)==256) ||
-         (p->custom && mbedtls_pk_can_do(&key,MBEDTLS_PK_RSA) && mbedtls_pk_get_bitlen(&key)>=2048));
+        !mbedtls_pk_check_pair(&crt.pk,&key,rng,NULL);
+    if (ok) {
+        // The SDK enables several distinct 256-bit curves. WebUI uses P-256.
+        if (mbedtls_pk_can_do(&key,MBEDTLS_PK_ECDSA))
+            ok = mbedtls_ecp_keypair_get_group_id(mbedtls_pk_ec(key)) == MBEDTLS_ECP_DP_SECP256R1;
+        else
+            ok = p->custom && mbedtls_pk_can_do(&key,MBEDTLS_PK_RSA) && mbedtls_pk_get_bitlen(&key)>=2048;
+        if (!ok && reason) *reason = "certificate_key_type";
+    }
     if (ok && !server_usage(&crt, installed)) {
-        if (wrong_usage) *wrong_usage = true;
+        if (reason) *reason = "certificate_usage";
         ok = false;
     }
     if (ok && date) snprintf(date,12,"%04u-%02u-%02u",(unsigned)crt.valid_to.year%10000,
@@ -387,11 +393,7 @@ esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
             mbedtls_platform_zeroize(r->body,r->body_len);
         }
         if (!reuse) {
-            bool wrong_usage=false;
-            if (!validate_pair(p,NULL,false,&wrong_usage)) {
-                if (wrong_usage) reason="certificate_usage";
-                goto fail;
-            }
+            if (!validate_pair(p,NULL,false,&reason)) goto fail;
             esp_err_t e=store_pair(slot,p);
             if (e) {code=500;reason="storage_failed";goto fail;}
         }

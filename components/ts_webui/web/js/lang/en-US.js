@@ -49,6 +49,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         keyEmpty: "The private key file is empty. Choose a different key.",
         certSize: "Choose a certificate smaller than 8 KB.",
         keySize: "Choose a private key smaller than 4 KB.",
+        certKeyType: "Choose an ECDSA P-256 or RSA (at least 2048 bits) certificate and its matching private key.",
         certUsage: "Choose an HTTPS server certificate that allows digital signatures. Put the server certificate first in the chain.",
         certInvalid: "The certificate could not be verified. Check its validity dates and choose the matching private key.",
         certGenerate: "The device could not generate a certificate. Check the device address and try again.",

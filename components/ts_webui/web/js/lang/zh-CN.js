@@ -49,6 +49,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         keyEmpty: "私钥文件为空，请重新选择。",
         certSize: "证书文件过大，请选择小于 8 KB 的证书。",
         keySize: "私钥文件过大，请选择小于 4 KB 的私钥。",
+        certKeyType: "请选择使用 ECDSA P-256 或 RSA（至少 2048 位）的证书及配套私钥。",
         certUsage: "请选择用于 HTTPS 服务器的证书。请将服务器证书放在证书链首位，并确认允许数字签名。",
         certInvalid: "自定义证书未通过验证。请核对有效期，并选择与证书配对的私钥。",
         certGenerate: "自签名证书生成失败，请核对设备地址后重试。",

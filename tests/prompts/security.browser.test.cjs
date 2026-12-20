@@ -450,3 +450,36 @@ test('Incomplete lock stays restricted, retries the write and clears a resolved 
     assert.equal(attempts,2);
     assert.equal(await page.locator('#retry-lock').count(),0);
 });
+
+test('HTTPS rejects unsupported certificate keys without switching the active listener', async t => {
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    t.after(()=>fx.stop());
+    const browser=await chromium.launch({channel:'chrome'});
+    t.after(()=>browser.close());
+    const page=await browser.newPage();
+    page.setDefaultTimeout(5500);
+    let uploads=0;
+    await page.route('**/*',async route=>{
+        const req=route.request(),url=new URL(req.url());
+        if (url.pathname==='/api/v1/security/https'){
+            if(req.method()==='POST'){
+                uploads++;
+                return route.fulfill({status:400,json:{error:'certificate_key_type'}});
+            }
+            return route.fulfill({json:{code:0,data:{enabled:true,source:'self',expiry:'2028-01-01'}}});
+        }
+        return route.fulfill({response:await route.fetch({url:fx.origin+url.pathname+url.search})});
+    });
+    for(const lang of ['zh-CN','en-US']){
+        await page.goto(pageUrl('https://controller.invalid','/security',{lang}));
+        await page.locator('#sec-https summary').click();
+        await page.click('[data-src="custom"]');
+        for(const id of ['crt','key'])await page.setInputFiles('#file-'+id,{name:'sample.'+id,mimeType:'text/plain',buffer:Buffer.from('fixture')});
+        const before=page.url();
+        await page.click('#apply-cert');
+        await page.getByText(/ECDSA P-256.*RSA.*2048/).first().waitFor();
+        assert.equal(page.url(),before);
+        assert.equal(await page.locator('#sw-https').getAttribute('aria-checked'),'true');
+    }
+    assert.equal(uploads,2);
+});

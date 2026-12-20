@@ -49,8 +49,9 @@ static esp_err_t ts_auth_validate_request(char *token,uint32_t *id,ts_perm_level
 static int ts_auth_verify_password(const char *name,const char *password,ts_perm_level_t *level){
     assert(!strcmp(name,"root"));*level=role;return strcmp(password,"fixture")?ESP_FAIL:ESP_OK;
 }
-static int status;
-static int ts_http_send_error(ts_http_request_t *r,int code,const char *msg){status=code;return 0;}
+static int status, writes;
+static char response[160];
+static int ts_http_send_error(ts_http_request_t *r,int code,const char *msg){status=code;snprintf(response,sizeof(response),"%s",msg);return 0;}
 #define ts_http_send_json ts_http_send_error
 static bool ts_http_server_is_stopping(void){return false;}
 static void (*fn)(void *);
@@ -72,6 +73,7 @@ static int nvs_set_blob(int h,const char *key,void *p,size_t n){
     unsigned i=index_of(key);
     assert(n<=sizeof(certs[i]));
     if(fail_store)return ESP_FAIL;
+    writes++;
     memcpy(certs[i],p,n);sizes[i]=n;return ESP_OK;
 }
 static int nvs_get_blob(int h,const char *key,void *p,size_t *n){
@@ -80,6 +82,7 @@ static int nvs_get_blob(int h,const char *key,void *p,size_t *n){
 }
 static int ts_security_store_key(const char *key,void *p,size_t n){
     unsigned i=index_of(key);assert(n<=sizeof(keys[i]));
+    writes++;
     memcpy(keys[i],p,n);lengths[i]=n;return ESP_OK;
 }
 static int ts_security_load_key(const char *key,void *p,size_t *n){
@@ -124,15 +127,19 @@ static void check_validity(const material_t *pair, time_t expected){
     assert(stamp[0]==expected && stamp[1]-stamp[0]==800*86400);
     mbedtls_x509_crt_free(&cert);
 }
-static void usage_case(const material_t *device,bool rsa,bool ca,const char *purpose,int usage,bool accepted)
+static void usage_case(const material_t *device,mbedtls_ecp_group_id curve,bool ca,const char *purpose,int usage,bool accepted)
 {
     material_t sample={.custom=1};
     mbedtls_pk_context key;
     mbedtls_pk_init(&key);
+    const bool rsa=curve==MBEDTLS_ECP_DP_NONE;
     if(rsa) {
         assert(!mbedtls_pk_setup(&key,mbedtls_pk_info_from_type(MBEDTLS_PK_RSA)));
         assert(!mbedtls_rsa_gen_key(mbedtls_pk_rsa(key),rng,NULL,2048,65537));
-    } else assert(!mbedtls_pk_parse_key(&key,device->key,strlen((char*)device->key)+1,NULL,0,rng,NULL));
+    } else {
+        assert(!mbedtls_pk_setup(&key,mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY)));
+        assert(!mbedtls_ecp_gen_key(curve,mbedtls_pk_ec(key),rng,NULL));
+    }
     assert(!mbedtls_pk_write_key_pem(&key,sample.key,sizeof(sample.key)));
     mbedtls_x509write_cert crt;
     mbedtls_x509write_crt_init(&crt);
@@ -152,12 +159,26 @@ static void usage_case(const material_t *device,bool rsa,bool ca,const char *pur
     mbedtls_x509write_crt_free(&crt);mbedtls_pk_free(&key);
     if(ca)strcat((char*)sample.cert,(char*)device->cert);
     if (rsa && usage==MBEDTLS_X509_KU_KEY_ENCIPHERMENT) assert(validate(&sample,NULL));
+
     unsigned char body[sizeof(sample)];
     size_t n=strlen((char*)sample.cert)+1,m=strlen((char*)sample.key);
     memcpy(body,sample.cert,n);memcpy(body+n,sample.key,m);
     uint8_t original=mode;
+    int prior_writes=writes;
     assert(change((char*)body,n+m)==(accepted?200:400));
     assert(current==&tls && (accepted ? mode!=original : mode==original));
+    if(!accepted)assert(writes==prior_writes);
+    if(!rsa && curve!=MBEDTLS_ECP_DP_SECP256R1){
+        assert(!strcmp(response,"certificate_key_type"));
+        // Simulate a certificate installed by an earlier build. Boot must not
+        // rewrite it, select HTTP or silently replace the enterprise identity.
+        uint8_t other=original==1?2:1;
+        assert(store_pair(other,&sample)==ESP_OK && select_slot(other)==ESP_OK);
+        int saved_writes=writes;
+        assert(restart()!=ESP_OK && !current && recovery_slot==other);
+        assert(mode==other && writes==saved_writes);
+        assert(select_slot(original)==ESP_OK && restart()==ESP_OK && current==&tls);
+    }
     for(size_t i=0;i<n+m;++i)assert(!body[i]);
 }
 
@@ -205,12 +226,16 @@ int main(void){
     assert(ts_web_job_begin());
     assert(change(off,3)==409 && current==&tls);
     ts_web_job_end();
-    usage_case(&pair,false,false,MBEDTLS_OID_CLIENT_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,false);
-    usage_case(&pair,false,true,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,false);
-    usage_case(&pair,false,false,NULL,MBEDTLS_X509_KU_KEY_AGREEMENT,false);
-    usage_case(&pair,true,false,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_KEY_ENCIPHERMENT,false);
-    usage_case(&pair,true,false,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,true);
-    usage_case(&pair,false,false,NULL,0,true);
+    usage_case(&pair,MBEDTLS_ECP_DP_SECP256K1,false,NULL,0,false);
+    usage_case(&pair,MBEDTLS_ECP_DP_BP256R1,false,NULL,0,false);
+    usage_case(&pair,MBEDTLS_ECP_DP_SECP384R1,false,NULL,0,false);
+    puts("PASS unsupported k1, Brainpool and P-384: rejected before staging and on stored-pair validation");
+    usage_case(&pair,MBEDTLS_ECP_DP_SECP256R1,false,MBEDTLS_OID_CLIENT_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,false);
+    usage_case(&pair,MBEDTLS_ECP_DP_SECP256R1,true,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,false);
+    usage_case(&pair,MBEDTLS_ECP_DP_SECP256R1,false,NULL,MBEDTLS_X509_KU_KEY_AGREEMENT,false);
+    usage_case(&pair,MBEDTLS_ECP_DP_NONE,false,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_KEY_ENCIPHERMENT,false);
+    usage_case(&pair,MBEDTLS_ECP_DP_NONE,false,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,true);
+    usage_case(&pair,MBEDTLS_ECP_DP_SECP256R1,false,NULL,0,true);
     keys[0][0]=0;
     assert(restart()!=ESP_OK && !current && mode==1);
     assert(restart()!=ESP_OK && !current && mode==1);

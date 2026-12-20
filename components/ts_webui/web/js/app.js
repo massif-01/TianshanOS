@@ -12269,6 +12269,7 @@ function securityFailure(error, operation, fallback, host) {
     else if (reason==='lock_update_failed') message=host?'lockFirst':'lockSave';
     else if (reason==='storage_failed') message='certSave';
     else if (reason==='no_memory') message='limited';
+    else if (reason==='certificate_key_type') message='certKeyType';
     else if (reason==='certificate_usage') message='certUsage';
     else if (reason==='invalid_certificate') message=operation==='uploadAction'?'certInvalid':'certGenerate';
     else if (status===403) {
