@@ -11,7 +11,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         activate: '开始激活'
     },
     protection: {
-        apps: "应用软件",
         cardFile: "RM01-{host}-恢复密钥.txt",
         cardTitle: "RM-01 恢复密钥",
         cardHost: "计算机",
@@ -101,10 +100,10 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         ready: "已开通，未加密",
         encrypted: "已加密",
         plain: "未加密",
-        storage: "保护内容",
+        encryptionMethod: "加密方式",
         binding: "解锁方式",
-        media: "推理模型",
-        hw: "自动解锁",
+        hardwareBound: "本机硬件绑定",
+        tpmBound: "TPM 2.0 绑定",
         enable: "开启加密",
         on: "已启用加密",
         deliver: "一键交付锁定",

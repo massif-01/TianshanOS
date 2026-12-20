@@ -11,7 +11,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         activate: 'Start activation'
     },
     protection: {
-        apps: "Applications",
         cardFile: "RM01-{host}-recovery-key.txt",
         cardTitle: "RM-01 Recovery Key",
         cardHost: "Computer",
@@ -101,10 +100,10 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         ready: "Activated · Not encrypted",
         encrypted: "Encrypted",
         plain: "Not encrypted",
-        storage: "Protected content",
+        encryptionMethod: "Encryption method",
         binding: "Unlock method",
-        media: "Models",
-        hw: "Automatic on this computer",
+        hardwareBound: "Hardware-bound",
+        tpmBound: "TPM 2.0-bound",
         enable: "Enable encryption",
         on: "Encryption enabled",
         deliver: "Lock for delivery",

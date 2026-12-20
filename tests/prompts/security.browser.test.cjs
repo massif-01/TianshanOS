@@ -28,7 +28,7 @@ test('Security page keeps host keys, operations, login and delivery separate', a
         } else if (path === 'security/https') data = {source:'self',enabled:url.protocol==='https:',expiry:'2029-12-19'};
         else if (path === 'security/lock') {
             if (request.method()==='POST') locked=request.postData()!=='unlock:fixture';
-            data={locked};
+            data={locked,complete:true};
         } else if (path === 'vault/status') data={...hosts[host],tpm_or_hw_available:true};
         else if (path === 'vault/enable' || path === 'vault/lockdown') {
             assert.equal(url.protocol,'https:');
@@ -68,7 +68,12 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     await page.waitForFunction(()=>document.activeElement?.id==='btn-enc-jetson');
     assert.deepEqual(calls,[]);
     const text=await page.locator('.page-security').innerText();
-    assert.doesNotMatch(text,/jetson|n305|vault\.|tti\.1|TPM|NVMe|CFexpress|烧熔丝/i);
+    assert.doesNotMatch(text,/jetson|n305|vault\.|tti\.1|NVMe|CFexpress|烧熔丝|保护内容/i);
+    const methods=page.locator('#sec-vault .sec-vault-tile .kv:first-child');
+    assert.deepEqual(await methods.locator('span:first-child').allTextContents(),['加密方式','加密方式']);
+    assert.deepEqual(await methods.locator('span:last-child').allTextContents(),['LUKS AES-256','LUKS AES-256']);
+    assert.deepEqual(await page.locator('#sec-vault .kv:last-child span:last-child').allTextContents(),['本机硬件绑定','TPM 2.0 绑定']);
+    assert.equal(await page.locator('#sec-vault .dl-head .tag').count(),0);
     assert.match(text,/推理计算机/);
     assert.match(text,/应用计算机/);
     await render('security-day');
@@ -103,6 +108,8 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     }
     await page.click('#btn-delivery-lock');
     await page.locator('#sec-ssh-lock summary').getByText('已锁定',{exact:true}).waitFor();
+    await page.locator('#sec-vault .dl-head').getByText('已交付锁定',{exact:true}).waitFor();
+    assert.equal(await page.locator('#sec-vault > .sep, #sec-vault > .acts').count(),0);
     assert.equal(await page.locator('.page-security details[open]').count(),0);
     await page.click('#sec-ssh-lock summary');
     await page.waitForSelector('#sw-admin-lock[aria-checked="true"]');
@@ -143,8 +150,13 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     await page.locator('#btn-enc-n305:enabled').waitFor();
     assert.equal(await page.locator('#btn-enc-jetson').count(),0);
     assert.equal(await page.locator('#sec-vault .sec-inline-note.warn').count(),1);
-    licensed=false;
+    hosts.jetson.ready=true;
     await goto('/security','en-US');
+    await page.locator('#btn-enc-n305:enabled').waitFor();
+    assert.deepEqual(await page.locator('#sec-vault .kv span:last-child').allTextContents(),
+        ['LUKS AES-256','Hardware-bound','LUKS AES-256','TPM 2.0-bound']);
+    licensed=false;
+    await page.reload();
     await page.locator('[data-go-license]').first().waitFor();
     const englishVault=await page.locator('#sec-vault').innerText();
     assert.match(englishVault,/Inference Computer.*Application Computer/);
@@ -291,7 +303,7 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
     page.setDefaultTimeout(5000);
     const errors=[],calls=[];
     page.on('pageerror',e=>errors.push(e.message));
-    let target,encrypted,locked;
+    let target,encrypted,locked,complete=true;
     const products=[['jetson','agx','推理计算机加密','Inference Computer Encryption'],['n305','lpmu','应用计算机加密','Application Computer Encryption']];
     const features=products.map(([,id])=>({id:'vault.'+id+'.1',name:'vault.'+id+'.1',min_os_version:'0.7.3',state:'active',issued_at:'2026-12-19'}));
     const forbidden=/vault\.|tti\.1|jetson|n305|lpmu|\bagx\b|\{host\}/i;
@@ -302,7 +314,7 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
         if(path==='license/status') data={result:'TS_LIC_OK',identity:{status:'unregistered'},os_version:'0.7.3',features:[features[target]],
             vault_agx_active:target===0,vault_lpmu_active:target===1,device_binding:'TEST'};
         else if(path==='license/preview') data={result:'TS_LIC_OK',payload:{features,device_binding:'TEST'},changes:{[features[1-target].id]:'add'}};
-        else if(path==='security/lock') data={locked};
+        else if(path==='security/lock') data={locked,complete};
         else if(path==='security/https') data={enabled:true,source:'self',expiry:'2028-12-01'};
         else if(path.startsWith('vault/')){
             calls.push([path,host]);
@@ -353,6 +365,13 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
         await page.locator('#sw-admin-lock[aria-checked=true]').waitFor({state:'attached'});
         assert(await page.locator('#sw-admin-lock').isDisabled());
         assert(await page.locator('#btn-keys-modal').isDisabled());
+        await page.locator('#sec-vault').getByText(i?'Locked for delivery':'已交付锁定',{exact:true}).waitFor();
+    }
+    for(complete of [false,undefined]){
+        await open('root','zh-CN');
+        await page.locator('#sec-vault').getByText('已加密',{exact:true}).waitFor();
+        assert.equal(await page.locator('#sec-vault').getByText('已交付锁定',{exact:true}).count(),0);
+        assert(await page.locator('#btn-delivery-lock').isDisabled());
     }
     assert.deepEqual(errors,[]);
 });

@@ -12310,7 +12310,7 @@ function secSwitch(id, on, label, disabled = false) {
 }
 
 function canDeliver(v, targets) {
-    return api.isRoot() && v.lockKnown && !v.lockIssue && targets.length>0 &&
+    return api.isRoot() && v.lockKnown && (!maintenanceLocked || v.lockComplete) && targets.length>0 &&
         targets.every(h=>vaultGranted(h) && agentReady(v.hosts[h]) && !v.uncertain.has(h)) &&
         targets.some(h=>v.hosts[h].encrypted);
 }
@@ -12322,7 +12322,7 @@ function drawVault(v) {
     const records=targets.map(h=>v.hosts[h]);
     const count=records.filter(s=>s?.encrypted).length;
     const checking=records.some(s=>s===undefined);
-    const locked=v.lockKnown && maintenanceLocked && !v.lockIssue && targets.length>0;
+    const locked=v.lockKnown && maintenanceLocked && v.lockComplete && targets.length>0;
     const delivered=locked && records.every(s=>s?.ssh_restricted===true);
     const partial=locked && !delivered && !securityOp && !checking && records.some(s=>s?.ssh_restricted);
     const pending=h=>deviceLicense?.features?.some(f=>f.id===vaultProducts[h].id && f.state==='pending_os_upgrade');
@@ -12354,21 +12354,21 @@ function drawVault(v) {
             } else {
                 state=s===undefined?'check':!ok?'na':s.encrypted?'encrypted':'plain';
                 kind=s===undefined?'':!ok?'warn':s.encrypted?'ok':'';
-                body=`<div class="kv-grid k2">${kvRow(secText('storage'),secText(inference?'media':'apps'))}
-                    ${kvRow(secText('binding'),ok?secText('hw'):'—')}</div>
+                body=`<div class="kv-grid k2">${kvRow(secText('encryptionMethod'),'LUKS AES-256')}
+                    ${kvRow(secText('binding'),ok?secText(inference?'hardwareBound':'tpmBound'):'—')}</div>
                     <div class="sec-vault-tile-f"><span class="tag ok">${secText('granted')}</span>
                     ${ok && !s.encrypted && api.isRoot()?`<button class="btn sm" id="btn-enc-${host}" ${securityOp || v.uncertain.has(host)?'disabled':''}>${secIcon('lock')}${secText('enable')}</button>`:''}</div>`;
             }
             return `<div class="sec-vault-tile${enabled?'':' unlicensed'}"><div class="sec-vault-tile-h">
-                <span class="sec-vault-tile-t">${secIcon(inference?'cpu':'hard-drive')}${hostLabel(host)}</span>
+                <span class="sec-vault-tile-t">${secIcon(inference?'cpu':'computer')}${hostLabel(host)}</span>
                 ${secDot(secText(state),kind)}</div>${body}</div>`;
         }).join('')+'</div>';
-        if (count && (delivered || api.isRoot())) html+=`<hr class="sep"><div class="acts wrap">${delivered
-            ? `<span class="tag ok">${secIcon('check')}${secText('delivered')}</span>`
-            : `<button class="btn primary" id="btn-delivery-lock" ${securityOp || !canDeliver(v,targets)?'disabled':''}>${secIcon('shield-keyhole')}${secText('deliver')}</button>`}</div>`;
+        if (count && !delivered && api.isRoot()) html+=`<hr class="sep"><div class="acts wrap">
+            <button class="btn primary" id="btn-delivery-lock" ${securityOp || !canDeliver(v,targets)?'disabled':''}>${secIcon('shield-keyhole')}${secText('deliver')}</button></div>`;
     }
-    box.innerHTML=`<div class="dl-head"><div class="dl-head-label"><span class="t-section">${secText('vault')}</span>
-        <span class="t-note">${secText('vaultNote')}</span></div></div>${html}`;
+    const badge=count && delivered ? `<span class="tag ok">${secIcon('check')}${secText('delivered')}</span>` : '';
+    box.innerHTML=`<div class="dl-head"><span class="t-section">${secText('vault')}</span>${badge}
+        <span class="t-note">${secText('vaultNote')}</span></div>${html}`;
     box.querySelectorAll('[data-go-license]').forEach(link=>link.onclick=showLicenseImportModal);
     for (const host of targets) box.querySelector('#btn-enc-'+host)?.addEventListener('click',()=>vaultOperation(v,host));
     box.querySelector('#btn-delivery-lock')?.addEventListener('click',()=>vaultOperation(v,null));
@@ -12611,8 +12611,10 @@ function securityPopup(v, width, title, body, foot) {
     return modal;
 }
 function applyLock(v,state) {
-    const issue=state.complete===false ? lockErrors[state.reason] : null;
-    const changed=!v.lockKnown || maintenanceLocked!==state.locked || v.lockIssue!==issue;
+    const complete=state.locked && state.complete===true;
+    const issue=state.locked && !complete ? lockErrors[state.reason] || 'lockRetry' : null;
+    const changed=!v.lockKnown || maintenanceLocked!==state.locked || v.lockComplete!==complete || v.lockIssue!==issue;
+    v.lockComplete=complete;
     maintenanceLocked=state.locked;
     v.lockKnown=true;
     v.lockProblem=null;
@@ -13068,8 +13070,7 @@ function renderDeviceLicenseSection() {
         <hr class="sep">
         ${gt(t('securityPage.dlKickerFeatures'))}
         ${featListHtml}
-        <hr class="sep">
-        <div class="acts wrap">
+        <div class="acts end">
             <button type="button" class="btn" onclick="copyDeviceIdentityBlock()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('securityPage.dlCopyDeviceInfo')}</button>
             <button type="button" class="btn primary" id="btn-import-tslic" onclick="showLicenseImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.dlImportBtn')}</button>
         </div>`;
