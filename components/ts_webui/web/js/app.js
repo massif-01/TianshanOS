@@ -12398,6 +12398,12 @@ async function probeVault(v) {
     } finally { v.probing = false; }
 }
 
+// A confirmed host write can outlive the status row. The next probe owns absent rows.
+function updateVaultHost(v,host,change) {
+    const row=v.hosts[host];
+    if (row) Object.assign(row,change);
+}
+
 async function vaultOperation(v, host) {
     if (!activeSecurity(v) || !api.isRoot() || securityOp) return;
     const targets=grantedHosts();
@@ -12407,31 +12413,35 @@ async function vaultOperation(v, host) {
         return showToast(secText(message),'error');
     }
     if (location.protocol !== 'https:') return httpsGuide(v, host || 'delivery');
+    const session=activationSession;
+    const sameSession=()=>session===activationSession && api.isRoot();
+    const {model_no,sn}=deviceLicense.identity;
+    const leave=e=>{if(sameSession()){e.preventDefault();e.returnValue='';}};
     securityOp = true;
     let target=host, confirmed='';
-    drawVault(v);
     try {
+        drawVault(v);
         while (v.probing) await new Promise(resolve=>setTimeout(resolve,50));
         if (!activeSecurity(v)) return;
         if (host) {
             if (!vaultGranted(host) || !agentReady(v.hosts[host]) || v.hosts[host].encrypted) return;
-            const info = deviceLicense.identity;
+            window.addEventListener('beforeunload',leave);
             const response = await secRequest('vault/enable?host='+host,'');
+            if (!sameSession()) return;
             if (!response.recovery_key || typeof response.recovery_key !== 'string') throw new Error('missing');
-            v.hosts[host].encrypted = true;
-            drawVault(v);
-            await recoveryDialog(host,response,info);
+            // Deliver before reading or redrawing any page-owned state.
+            await recoveryDialog(host,response,{model_no,sn});
+            if (sameSession() && activeSecurity(securityView)) updateVaultHost(securityView,host,{encrypted:true});
         } else {
             if (!canDeliver(v,targets)) return;
             for (target of targets) {
                 if (!activeSecurity(v) || !api.isRoot() || !vaultGranted(target)) return;
                 if (maintenanceLocked && v.hosts[target]?.ssh_restricted) { confirmed=target; continue; }
                 const result=await secRequest('vault/lockdown?host='+target,'');
+                if (!sameSession()) return;
                 if (result.ssh_restricted !== true) throw new Error('lock');
-                v.hosts[target].ssh_restricted=true;
                 confirmed=target;
-                maintenanceLocked=true;
-                drawSsh(v);
+                updateVaultHost(v,target,{ssh_restricted:true});
             }
         }
     } catch (error) {
@@ -12441,8 +12451,13 @@ async function vaultOperation(v, host) {
         const completed=confirmed ? secText('deliveryProgress',{host:hostLabel(confirmed)})+' ' : '';
         showToast(completed+securityFailure(error,host?'encryptAction':'deliverAction',host?'uncertain':'partial',target),'error');
     } finally {
+        window.removeEventListener('beforeunload',leave);
         securityOp=false;
-        if (activeSecurity(v)) { drawVault(v); await readLock(v); void probeVault(v); }
+        const view=securityView;
+        if (sameSession() && activeSecurity(view)) {
+            await readLock(view);
+            if (activeSecurity(view)) { drawVault(view); void probeVault(view); }
+        }
     }
 }
 
@@ -12450,7 +12465,6 @@ function recoveryDialog(host, response, identity) {
     let key=response.recovery_key;
     delete response.recovery_key;
     const label=hostLabel(host);
-    identity ||= {};
     const txt=id=>secText(id,{host:label});
     const name=secText('cardFile',{host:label.replaceAll(' ','-')});
     return new Promise(resolve=>{
@@ -12475,9 +12489,9 @@ function recoveryDialog(host, response, identity) {
         };
         el('dl').onclick=()=>{
             const text=[txt('cardTitle'),txt('cardHost')+' · '+label,
-                t('securityPage.dlFieldModel')+' · '+(identity.model_no||'RM-01'),
-                t('securityPage.dlFieldSn')+' · '+(identity.sn||'-'),
-                txt('cardDate')+' · '+new Date().toISOString().slice(0,10),txt('cardKey'),key].join('\n');
+                identity.model_no && t('securityPage.dlFieldModel')+' · '+identity.model_no,
+                identity.sn && t('securityPage.dlFieldSn')+' · '+identity.sn,
+                txt('cardDate')+' · '+new Date().toISOString().slice(0,10),txt('cardKey'),key].filter(Boolean).join('\n');
             const a=document.createElement('a');a.download=name;
             a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
             a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
@@ -12491,23 +12505,22 @@ function recoveryDialog(host, response, identity) {
                 else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
             }
         };
-        const leave=e=>{e.preventDefault();e.returnValue='';};
         window.addEventListener('keydown',guard,true);
-        window.addEventListener('beforeunload',leave);
         ack.onchange=()=>{
             slide.classList.toggle('is-disabled',!ack.checked);
             slide.setAttribute('aria-disabled',String(!ack.checked));
             thumb.tabIndex=ack.checked?0:-1;
         };
-        bindSlideToConfirm(slide,()=>{
-            if(!ack.checked)return;
+        const finish=()=>{
             key='';el('value').textContent='';
             window.removeEventListener('keydown',guard,true);
-            window.removeEventListener('beforeunload',leave);
+            window.removeEventListener('authChanged',finish);
             modal.replaceChildren();modal.remove();
             behind.forEach(el=>el.inert=false);
             resolve();
-        });
+        };
+        window.addEventListener('authChanged',finish);
+        bindSlideToConfirm(slide,()=>{if(ack.checked)finish();});
     });
 }
 
@@ -12997,10 +13010,7 @@ async function loadDeviceLicense() {
     }
     body.replaceChildren();
     deviceLicense = null;
-    if (v && activeSecurity(v)) {
-        v.hosts={};
-        drawVault(v);
-    }
+    drawVault(v);
     pill.className = 'dl-dot-label';
     pill.textContent = t('common.loading');
     try {

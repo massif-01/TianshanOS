@@ -502,3 +502,107 @@ test('HTTPS rejects unsupported certificate keys without switching the active li
     }
     assert.equal(uploads,2);
 });
+
+test('A one-time result belongs to the initiating session and computer, not a card', async t => {
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    t.after(()=>fx.stop());
+    const browser=await chromium.launch({channel:'chrome'});
+    t.after(()=>browser.close());
+    const cases=['import','other import','navigate','language','logout','lost cache','delivery','waiting','snapshot','render'];
+    for(const scenario of cases) await t.test(scenario,async t=>{
+        const page=await browser.newPage({reducedMotion:'reduce'});
+        t.after(()=>page.close());
+        page.setDefaultTimeout(6000);
+        const host=['other import','language','lost cache'].includes(scenario)?'n305':'jetson';
+        const delivery=scenario==='delivery';
+        const replied=Promise.withResolvers();
+        const writes=[],errors=[];
+        page.on('pageerror',e=>errors.push(e.message));
+        let imported=false,done=false;
+        await page.route('**/*',async route=>{
+            const req=route.request(),url=new URL(req.url()),path=url.pathname.slice('/api/v1/'.length);
+            let data;
+            if(path==='license/status')data={result:'TS_LIC_OK',features:[],device_binding:'FIXTURE',
+                identity:{status:'registered',model_no:'TEST-MODEL',sn:imported?'UPDATED':'ORIGINAL'},
+                vault_agx_active:host==='jetson',vault_lpmu_active:host==='n305'};
+            else if(path==='license/preview')data={result:'TS_LIC_OK',payload:{device_binding:'FIXTURE'},changes:{}};
+            else if(path==='license/import'){imported=true;data={result:'TS_LIC_OK'};}
+            else if(path==='security/lock')data={locked:delivery&&done,complete:true};
+            else if(path==='security/https')data={enabled:true,source:'self'};
+            else if(path==='vault/status')data={ready:true,tpm_or_hw_available:true,encrypted:delivery||done,ssh_restricted:delivery&&done};
+            else if(path==='vault/enable'||path==='vault/lockdown'){
+                writes.push([path,url.searchParams.get('host')]);
+                await replied.promise;
+                done=true;
+                data=delivery?{ssh_restricted:true}:{recovery_key:'TEST-ONLY-'+host};
+            }else return route.fulfill({response:await route.fetch({url:fx.origin+url.pathname+url.search})});
+            return route.fulfill({json:{code:0,data}});
+        });
+        const leaving=()=>page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+        await page.goto(pageUrl('https://controller.invalid','/security'));
+        const endpoint=delivery?'vault/lockdown':'vault/enable';
+        if(scenario==='snapshot'){
+            await page.locator('#btn-enc-'+host+':enabled').waitFor();
+            await page.evaluate(()=>{securityView.probing=true;});
+        }
+        const pending=page.waitForRequest(req=>req.url().includes(endpoint));
+        await page.click(delivery?'#btn-delivery-lock:enabled':'#btn-enc-'+host+':enabled');
+        if(scenario==='snapshot')await page.evaluate(()=>{
+            deviceLicense.identity.sn='UPDATED';
+            securityView.probing=false;
+        });
+        await pending;
+        if(scenario==='waiting')assert(await leaving());
+        if(scenario.endsWith('import')||delivery){
+            await page.click('#btn-import-tslic');
+            await page.fill('#lic-import-content','fixture');
+            await page.click('#lic-confirm-btn:enabled');
+            await page.locator('#dl-card-body').getByText('UPDATED',{exact:true}).waitFor();
+            if(delivery)await page.evaluate(()=>{securityView.hosts={};});
+        }
+        if(scenario==='navigate'){
+            await page.evaluate(()=>router.navigate('/'));
+            await page.locator('#sec-vault').waitFor({state:'detached'});
+        }
+        if(scenario==='language'){
+            await page.evaluate(()=>selectLanguage('en-US'));
+            await page.locator('#sec-vault').getByText('Storage encryption',{exact:true}).waitFor();
+        }
+        if(scenario==='lost cache')await page.evaluate(()=>{securityView.hosts={};});
+        if(scenario==='render')await page.evaluate(()=>{
+            const original=drawVault;
+            drawVault=()=>{throw new Error('card unavailable');};
+            window.restoreVaultCard=()=>{drawVault=original;};
+        });
+        if(scenario==='logout')await page.evaluate(()=>api.clearAuth());
+        replied.resolve();
+        if(delivery||scenario==='logout'){
+            await page.waitForFunction(()=>!securityOp);
+            assert.equal(await page.locator('#recovery-dialog').count(),0);
+            if(delivery){
+                await page.locator('#sec-vault .dl-head .tag').waitFor();
+                assert.equal(await page.locator('.toast-error').count(),0);
+            }
+        }else{
+            const key=page.locator('#rk-value');
+            await key.waitFor();
+            assert.equal(await page.locator('#recovery-dialog').count(),1);
+            if(scenario==='render')await page.evaluate(()=>restoreVaultCard());
+            assert.equal(await key.innerText(),'TEST-ONLY-'+host);
+            assert(await leaving());
+            const [download]=await Promise.all([page.waitForEvent('download'),page.click('#rk-dl')]);
+            const text=await require('node:fs/promises').readFile(await download.path(),'utf8');
+            assert(text.includes('ORIGINAL')&&!text.includes('UPDATED')&&text.includes('TEST-ONLY-'+host));
+            assert(download.suggestedFilename().includes(scenario==='language'?'Application-Computer':host==='jetson'?'推理计算机':'应用计算机'));
+            if(scenario==='waiting')await page.evaluate(()=>api.clearAuth());
+            else {
+                await page.check('#rk-ack');
+                await page.locator('#rk-slide .lg-slide-thumb').press('End');
+            }
+            await key.waitFor({state:'detached'});
+        }
+        assert(!await leaving());
+        assert.deepEqual(writes,[[endpoint,host]]);
+        assert.deepEqual(errors,[]);
+    });
+});
