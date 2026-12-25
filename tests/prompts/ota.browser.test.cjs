@@ -230,6 +230,30 @@ for (const language of ['zh-CN', 'en-US']) {
         });
     });
 
+    test(`${language}: a failed start after navigation silently releases the next upgrade`, async () => {
+        await otaPage(language, 'manual-start-failure', async ({page, calls, gate, reached}) => {
+            await manualInput(page, 'URL', false);
+            await page.route('**/api/v1/ota/upgrade_url', async route => {
+                reached.resolve();
+                await gate.promise;
+                await route.fulfill({json:{code:7, message:'Start refused'}});
+            }, {times:1});
+            await page.evaluate(() => { window.otaTestStart = otaFromUrl(); });
+            await reached.promise;
+            await leaveOtaPage(page);
+            await page.evaluate(() => { window.otaToasts = []; showToast = text => otaToasts.push(text); });
+            gate.resolve();
+            await page.evaluate(() => window.otaTestStart);
+            assert.deepEqual(await page.evaluate(() => otaToasts), []);
+            await returnToOtaPage(page);
+            assert.equal(await page.evaluate(() => otaUpgrade.phase), 'done');
+            await manualInput(page, 'URL', false);
+            await page.evaluate(() => otaFromUrl());
+            assert.equal(calls.filter(c => c.endpoint === 'ota/upgrade_url').length, 1);
+            assert.equal(await page.evaluate(() => otaUpgrade.phase), 'app');
+        });
+    });
+
     for (const source of ['URL', 'SD card']) for (const includeWww of [true, false]) {
         test(`${language}: ${source} acknowledgement after navigation resumes ${includeWww ? 'both images' : 'firmware-only'}`, async () => {
             await otaPage(language, 'manual-ack-navigation', async ({page, calls, state, gate, reached}) => {
@@ -361,6 +385,46 @@ for (const language of ['zh-CN', 'en-US']) {
         });
     });
 
+    test(`${language}: late proxy firmware reply cannot start WebUI or reboot after navigation`,async()=>{
+        await otaPage(language,'download-paused',async({page,calls,reached,gate})=>{
+            await reached.promise;
+            const sent=deferred(),reply=deferred();
+            await page.route('**/api/v1/ota/firmware?*',async route=>{
+                sent.resolve();await reply.promise;await route.fulfill({json:{status:'success',flash_written:true}});
+            },{times:1});
+            gate.resolve();
+            await sent.promise;
+            const received=page.waitForResponse('**/api/v1/ota/firmware?*');
+            await leaveOtaPage(page);
+            reply.resolve();
+            await (await received).finished();
+            await returnToOtaPage(page);
+            assert(!calls.some(c=>c.endpoint==='ota/www'||c.endpoint==='system/reboot'));
+            assert(!await page.evaluate(()=>otaUpgrade?.mode==='proxy'));
+        });
+    });
+    test(`${language}: leaving during proxy target check cannot upload or reboot`,async()=>{
+        await otaPage(language,'retry-web',async({page,calls})=>{
+            const retry=page.locator('#ota-retry-web');
+            await retry.waitFor();
+            const held=deferred(),seen=deferred();
+            await page.route('**/api/v1/ota/partitions',async route=>{
+                seen.resolve();await held.promise;await route.fulfill({json:{code:0,data:{sd_busy:true}}});
+            },{times:1});
+            await page.evaluate(()=>{
+                window.oldRetry=document.getElementById('ota-retry-web');
+                window.pendingRetry=oldRetry.onclick();
+            });
+            await seen.promise;
+            await leaveOtaPage(page);
+            const before=calls.length;
+            held.resolve();
+            await page.evaluate(()=>window.pendingRetry);
+            assert(await page.evaluate(()=>oldRetry.disabled));
+            assert.deepEqual(calls.slice(before).map(c=>c.endpoint).filter(e=>e.startsWith('ota/')||e==='system/reboot'),[]);
+            assert(!await page.evaluate(()=>document.body.innerText.includes(t('otaFlow.retryCheckFailed'))));
+        });
+    });
     test(`${language}: retry targets only the failed WebUI and verifies the boot choice`,async()=>{
         await otaPage(language,'retry-web',async({page,calls,state})=>{
             const retry = page.locator('#ota-retry-web');

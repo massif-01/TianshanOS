@@ -143,6 +143,82 @@ for (const lang of ['zh-CN','en-US']) {
             assert.equal(writes().length,0);
         });
     });
+    test(lang+' late inspect cannot replace a newer mount or show stale advice',async()=>{
+        await files(lang,'root',{media:'mountable'},async(p,writes)=>{
+            await p.waitForSelector('#file-list [onclick*=triggerUnmountedInspect]');
+            const result=await p.evaluate(async()=>{
+                let release;
+                const call=api.call.bind(api);
+                api.call=(name,...args)=>name==='storage.sd.inspect'?new Promise(r=>release=r):call(name,...args);
+                api.storageList=async()=>({code:0,data:{entries:[{name:'current.bin',type:'file',size:10}]}});
+                const first=sdInitUI.triggerUnmountedInspect();
+                await mountSdCard();
+                release({code:0,data:{media_state:'mountable'}});
+                await first;
+                return [sdMountState.mounted,document.getElementById('file-list').innerText.includes('current.bin'),
+                    document.body.innerText.includes(t('sdCard.mountable'))];
+            });
+            assert.deepEqual(result,[true,true,false]);
+            assert.equal(writes().length,0);
+        });
+    });
+    test(lang+' stale status is distinct from a current unmounted status',async()=>{
+        await files(lang,'root',{media:'mounted'},async p=>{
+            await p.waitForSelector(eject);
+            const result=await p.evaluate(async()=>{
+                let release;
+                const status=api.storageStatus.bind(api);
+                api.storageStatus=()=>new Promise(r=>release=r);
+                const pending=refreshFilesPage();
+                api.storageStatus=status;
+                await loadStorageStatus();
+                const list=document.getElementById('file-list');
+                list.textContent='current';
+                release({code:0,data:{sd:{mounted:false}}});
+                const reply=await pending;
+                const retained=list.textContent==='current' && sdMountState.mounted;
+                api.storageStatus=async()=>({code:0,data:{sd:{mounted:false}}});
+                await refreshFilesPage();
+                return [reply?.stale,retained,!!list.querySelector('[onclick*=triggerUnmountedInspect]')];
+            });
+            assert.deepEqual(result,[true,true,true]);
+        });
+    });
+    test(lang+' independent slow listing finishes behind a fill dialog',async()=>{
+        await files(lang,'root',{media:'mounted'},async p=>{
+            await p.waitForSelector(eject);
+            await p.evaluate(()=>{
+                api.storageList=()=>new Promise(r=>window.releaseList=r);
+                window.pendingList=loadDirectory('/sdcard/logs');
+            });
+            await p.waitForFunction(()=>!!window.releaseList);
+            await p.evaluate(()=>sdInitUI.openFillDialog());
+            await p.click('#sd-fill-cancel');
+            await p.evaluate(()=>{releaseList({code:0,data:{entries:[{name:'boot.log',type:'file',size:12}]}});return pendingList;});
+            assert.match(await p.locator('#file-list').innerText(),/boot\.log/);
+        });
+    });
+    test(lang+' closed format ignores a late failure without cancelling the device task',async()=>{
+        await files(lang,'root',{media:'mounted'},async(p,writes)=>{
+            await p.waitForSelector(eject);
+            await p.evaluate(()=>sdInitUI.openFormatDialog());
+            await p.click('label[for=sd-format-ack]');
+            await p.evaluate(()=>{
+                const call=api.call.bind(api);
+                api.call=async (...args)=>{
+                    const reply=await call(...args);
+                    if(args[0]==='storage.sd.prepare')return new Promise((_,reject)=>window.releasePrepare=()=>reject({httpStatus:404}));
+                    return reply;
+                };
+            });
+            await p.click('#sd-fmt-submit');
+            await p.waitForFunction(()=>!!window.releasePrepare);
+            await p.click('#sd-fmt-hide');
+            await p.evaluate(()=>window.releasePrepare());
+            assert.deepEqual(await p.evaluate(()=>[sdInitUI.legacyMode(),!!document.querySelector('.sd-dialog')]),[false,false]);
+            assert.deepEqual(writes().map(c=>c.params.mode),['format']);
+        });
+    });
     test(lang+' closing a slow inspection permits an immediate new request',async()=>{
         await files(lang,'root',{media:'mounted'},async(p,writes)=>{
             let resume;

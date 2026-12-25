@@ -10466,7 +10466,8 @@ const sdInitUI = (() => {
     }
 
 
-    function dispose() {
+    function dispose(keepResult = false) {
+        if (keepResult && uiState.formatView === 'result') return;
         stopPolling();
         uiState.inspect = null;
         uiState.fillBusy = false;
@@ -10476,7 +10477,7 @@ const sdInitUI = (() => {
     function legacy() {
         uiState.inspectUnsupported = true;
         dispose();
-        applySdMountState(sdMountState.mounted, {force:true});
+        applySdMountState(sdMountState.mounted);
         renderFilesSidebar();
     }
     function reason(code) {
@@ -10691,22 +10692,6 @@ const sdInitUI = (() => {
     }
 
     // The requesting element owns the reply. Closing it discards the read.
-    async function inspectCard(view) {
-        const owner = filesSessionToken;
-        uiState.inspecting = view;
-        try {
-            const reply = await api.call('storage.sd.inspect', sdMountState.mounted ? null : {probe:1}, 'GET');
-            if (owner !== filesSessionToken || uiState.inspecting !== view) return;
-            return requireApiSuccess(reply, 'storage.sd.inspect').data;
-        } catch (err) {
-            if (owner !== filesSessionToken || uiState.inspecting !== view) return;
-            if (isEndpointNotFoundError(err)) legacy();
-            else showToast(err.message || t('common.error'), 'error');
-        } finally {
-            if (uiState.inspecting === view) uiState.inspecting = null;
-        }
-    }
-
     function showInspection(info, action, dlg) {
         if (info.operation?.running && info.operation.mode === 'format') {
             const sheet = dlg || cardDialog('sd-format-dialog');
@@ -10736,18 +10721,30 @@ const sdInitUI = (() => {
     }
 
     async function openCard(action) {
-        if (uiState.inspectUnsupported || uiState.inspecting) return;
+        if (sdMountState.busy || uiState.inspectUnsupported || uiState.inspecting) return;
         uiState.inspect = uiState.fillResult = uiState.lastError = null;
         uiState.fillBusy = false;
         uiState.formatView = 'confirm';
         const dlg = action === 'inspect' ? null : cardDialog('sd-' + action + '-dialog');
         const view = dlg || document.getElementById('file-list');
-        const pending = inspectCard(view);
+        if (!view || (!dlg && sdMountState.mounted)) return;
+        const current = beginSdRequest(view);
+        uiState.inspecting = current;
         if (!dlg) renderEnhancedUnmounted(view);
         else if (action === 'fill') renderFillDialogContent(dlg);
         else renderFormatDialogContent(dlg);
-        const info = await pending;
-        if (!view.isConnected || uiState.inspectUnsupported) return;
+        let info;
+        try {
+            const reply = await api.call('storage.sd.inspect', sdMountState.mounted ? null : {probe:1}, 'GET');
+            info = requireApiSuccess(reply, 'storage.sd.inspect').data;
+        } catch (err) {
+            if (!current()) return;
+            if (isEndpointNotFoundError(err)) return legacy();
+            showToast(err.message || t('common.error'), 'error');
+        } finally {
+            if (uiState.inspecting === current) uiState.inspecting = null;
+        }
+        if (!current()) return;
         uiState.inspect = info;
         if (!dlg) {
             renderEnhancedUnmounted(view);
@@ -10758,7 +10755,7 @@ const sdInitUI = (() => {
     }
 
     function closeCardDialog(dlg) {
-        if (uiState.inspecting === dlg) uiState.inspecting = null;
+        uiState.inspecting = null;
         stopPolling();
         closeFilesModalLayer(dlg);
         dlg.remove();
@@ -10880,21 +10877,24 @@ const sdInitUI = (() => {
 
     async function runFillOperation(dlg) {
         if (uiState.fillBusy || !uiState.inspect?.actions?.fill) return;
+        const current = beginSdRequest(dlg);
         uiState.fillBusy = true;
         renderFillDialogContent(dlg);
         try {
             const id = uiState.inspect.card_id;
             const reply = await api.call('storage.sd.prepare', {mode:'fill', card_id:id}, 'POST');
             const op = requireApiSuccess(reply, 'storage.sd.prepare').data.operation;
-            if (!dlg.isConnected) return;
+            if (!current()) return;
             if (!op?.seq || op.running || op.card_id !== id || op.mode !== 'fill')
                 throw new Error(st('unknown'));
             uiState.fillResult = op;
         } catch (err) {
-            if (isEndpointNotFoundError(err)) { legacy(); return; }
-            if (dlg.isConnected) { closeCardDialog(dlg); showToast(err.uncertain ? st('unknown') : err.message, 'error'); }
+            if (!current()) return;
+            if (isEndpointNotFoundError(err)) return legacy();
+            closeCardDialog(dlg);
+            showToast(err.uncertain ? st('unknown') : err.message, 'error');
         } finally {
-            if (dlg.isConnected) {
+            if (current()) {
                 uiState.fillBusy = false;
                 renderFillDialogContent(dlg);
             }
@@ -11074,8 +11074,7 @@ const sdInitUI = (() => {
                 await mountSdCard();
                 return;
             }
-            await refreshFilesPage();
-            openCard('fill');
+            if ((await refreshFilesPage())?.refreshed) openCard('fill');
         });
         dlg.querySelector('#sd-fmt-recheck')?.addEventListener('click', () => checkFormat(dlg));
     }
@@ -11083,6 +11082,7 @@ const sdInitUI = (() => {
     async function startFormatOperation(dlg) {
         const info = uiState.inspect;
         if (!info?.actions?.format || uiState.formatView !== 'confirm') return;
+        const current = beginSdRequest(dlg);
         const card_id = info.card_id;
         uiState.formatView = 'running';
         info.operation = null;
@@ -11090,13 +11090,13 @@ const sdInitUI = (() => {
         try {
             const reply = await api.call('storage.sd.prepare', { mode:'format', card_id, confirm_erase:true }, 'POST');
             const op = requireApiSuccess(reply,'storage.sd.prepare').data.operation;
-            if (!dlg.isConnected || uiState.inspect !== info) return;
+            if (!current() || uiState.inspect !== info) return;
             if (!op?.seq || op.card_id !== card_id || op.mode !== 'format') throw new Error(st('unknown'));
             info.operation = op;
             renderFormatDialogContent(dlg);
             beginFormatPolling(dlg);
         } catch (err) {
-            if (!dlg.isConnected) return;
+            if (!current() || uiState.inspect !== info) return;
             if (isEndpointNotFoundError(err)) { legacy(); return; }
             uiState.lastError = err.message;
             uiState.formatView = err.uncertain || !err.httpStatus ? 'disconnected' : 'result';
@@ -11106,16 +11106,17 @@ const sdInitUI = (() => {
 
     async function checkFormat(dlg) {
         const info = uiState.inspect;
+        const current = beginSdRequest(dlg);
+        uiState.inspecting = current;
         const seq = info?.operation?.seq;
         try {
             const response = await api.call('storage.sd.inspect', {status:1}, 'GET');
             const op = requireApiSuccess(response,'storage.sd.inspect').data.operation;
-            if (!dlg.isConnected || uiState.inspect !== info) return;
+            if (uiState.inspecting !== current || !current()) return;
             if (!op || (seq ? op.seq !== seq : !op.running) || op.card_id !== (info.operation?.card_id || info.card_id) || op.mode !== 'format') {
                 closeCardDialog(dlg);
-                await refreshFilesPage();
                 showToast(st('unknown'), 'warning');
-                return;
+                return refreshFilesPage();
             }
             if (op.running && uiState.formatView === 'running' && op.phase === info.operation?.phase) {
                 beginFormatPolling(dlg);
@@ -11132,9 +11133,11 @@ const sdInitUI = (() => {
                 void refreshFilesPage();
             }
         } catch (err) {
-            if (!dlg.isConnected || uiState.inspect !== info) return;
+            if (uiState.inspecting !== current || !current()) return;
             if (isEndpointNotFoundError(err)) { legacy(); return; }
             uiState.formatView = 'disconnected';
+        } finally {
+            if (uiState.inspecting === current) uiState.inspecting = null;
         }
         renderFormatDialogContent(dlg);
     }
@@ -11591,7 +11594,6 @@ function hideDropMask() {
 function resetFilesSessionState(clearViewDom = true) {
     filesSessionToken++;
     directoryGeneration++;
-    storageStatusGeneration++;
     uploadGeneration++;
     filesPreviewGeneration++;
     filesBatchDeleteToken = 0;
@@ -11804,14 +11806,23 @@ function loadOrRetryThumb(btn, path) {
     enqueueThumbLoad(path, img, tile, true);
 }
 
-function applySdMountState(mounted, { gen = null, force = false, updateListIfUnmounted = true } = {}) {
-    if (mounted !== true && mounted !== false && mounted !== null) return false;
-    if (!force && typeof gen === 'number' && gen < sdMountState.statusGen) return false;
-    if (typeof gen === 'number') sdMountState.statusGen = gen;
+function beginSdRequest(view) {
+    const page = capturePageValidity(), owner = filesSessionToken, epoch = sdMountState.epoch;
+    // Dialog reads observe the mount. They do not supersede a directory listing.
+    const gen = view ? sdMountState.statusGen : ++sdMountState.statusGen;
+    if (!view) sdInitUI.dispose(true);
+    return () => page() && owner === filesSessionToken && epoch === sdMountState.epoch &&
+        gen === sdMountState.statusGen && (!view || (view.isConnected &&
+            (view.id === 'file-list' ? !sdMountState.mounted : filesModalStack.at(-1)?.modal === view)));
+}
 
+function applySdMountState(mounted, { updateListIfUnmounted = true } = {}) {
+    if (mounted !== true && mounted !== false && mounted !== null) return false;
     const prev = sdMountState.mounted;
     if (prev !== mounted) {
         sdMountState.epoch++;
+        sdInitUI.dispose(true);
+        sdMountState.busy = false;
         sdMountState.mounted = mounted;
     }
 
@@ -12534,26 +12545,22 @@ async function batchDownload() {
 // SD 卡挂载/卸载（与批量写互斥；卸载保留 SD 未挂载态，不再强切 SPIFFS）
 async function mountSdCard() {
     if (sdMountState.busy) return;
-    const pageCurrent = capturePageValidity();
-    const sessionToken = filesSessionToken;
-    const gen = ++sdMountState.statusGen;
+    const current = beginSdRequest();
     sdMountState.busy = true;
-    applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
+    applySdMountState(sdMountState.mounted, { updateListIfUnmounted: false });
     try {
         showToast(typeof t === 'function' ? t('filePage.mountingSd') : '正在挂载 SD 卡...', 'info');
         requireApiSuccess(await api.storageMount(), 'storageMount');
-        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+        if (!current()) return;
         sdMountState.busy = false;
-        applySdMountState(true, { gen, force: true, updateListIfUnmounted: false });
+        applySdMountState(true, { updateListIfUnmounted: false });
         showToast(typeof t === 'function' ? t('filePage.mountSdSuccess') : 'SD 卡挂载成功', 'success');
         await refreshFilesPage();
     } catch (e) {
-        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+        if (!current()) return;
         sdMountState.busy = false;
-        applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
+        applySdMountState(sdMountState.mounted);
         reportFailure({ op: 'file.mountsd', error: e, write: true });
-    } finally {
-        if (sessionToken === filesSessionToken) sdMountState.busy = false;
     }
 }
 
@@ -12563,15 +12570,13 @@ async function unmountSdCard() {
         showToast(t('filePage.unmountBlockedBusy'), 'warning');
         return;
     }
-    const pageCurrent = capturePageValidity();
-    const sessionToken = filesSessionToken;
-    const gen = ++sdMountState.statusGen;
+    const current = beginSdRequest();
     sdMountState.busy = true;
     const releasePause = pauseThumbQueue();
     syncFilesWriteControls();
     try {
         const status = await api.call('automation.config.status', {}, 'GET').catch(() => null);
-        if (sessionToken !== filesSessionToken || !pageCurrent() || !sdMountState.mounted) return;
+        if (!current() || !sdMountState.mounted) return;
         const config = status?.code === 0 ? status.data : null;
         if (config?.source === 'sd' && (!api.isRoot() || config.maintenance_locked)) {
             showToast(t('filePage.ejectDenied'), 'warning');
@@ -12580,17 +12585,17 @@ async function unmountSdCard() {
         const message = config?.source === 'sd' ? 'ejectAutomation' :
             config?.source === 'internal' ? 'confirmUnmountSd' : 'ejectUnknown';
         if (!await confirmFilesAction(t('filePage.' + message), { primary: t('ui.unmount'), tone: 'neutral' })) return;
-        if (sessionToken !== filesSessionToken || !pageCurrent() || !sdMountState.mounted) return;
+        if (!current() || !sdMountState.mounted) return;
         showToast(t('filePage.unmountingSd'), 'info');
         requireApiSuccess(await api.storageUnmount(), 'storageUnmount');
-        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+        if (!current()) return;
         sdMountState.busy = false;
-        applySdMountState(false, { gen, force: true, updateListIfUnmounted: true });
+        applySdMountState(false);
         showToast(t('filePage.unmountSdSuccess'), 'success');
     } catch (e) {
-        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+        if (!current()) return;
         sdMountState.busy = false;
-        applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
+        applySdMountState(sdMountState.mounted, { updateListIfUnmounted: false });
         // A lost reply can leave us seeing only "not mounted" on a transport retry.
         const failure = reportFailure({ op: 'file.unmountsd', error: e, write: true,
             token: e.rawMessage === 'SD card not mounted' ? 'result_unknown' : null });
@@ -12598,7 +12603,7 @@ async function unmountSdCard() {
             void loadStorageStatus();
     } finally {
         releasePause();
-        if (sessionToken === filesSessionToken) {
+        if (current()) {
             sdMountState.busy = false;
             syncFilesWriteControls();
         }
@@ -12608,12 +12613,12 @@ async function unmountSdCard() {
 async function refreshFilesPage(opts = {}) {
     const pageCurrent = capturePageValidity();
     const result = await loadDirectory(currentFilePath, opts);
-    if (!pageCurrent()) return;
+    if (!pageCurrent()) return { stale: true };
     if (result?.stale) return result;
     if (!currentFilePath.startsWith('/sdcard')) {
         await loadStorageStatus();
     }
-    if (!pageCurrent()) return;
+    if (!pageCurrent()) return { stale: true };
     return result;
 }
 
@@ -12846,34 +12851,23 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
     updateSelectionUI();
 
     if (targetPath.startsWith('/sdcard')) {
-        const statusGen = ++sdMountState.statusGen;
-        try {
-            const status = requireApiSuccess(await api.storageStatus(), 'storage.status');
-            if (!current()) return { stale: true };
-            const sdVal = status.data?.sd?.mounted;
-            if (typeof sdVal === 'boolean') {
-                applySdMountState(sdVal, { gen: statusGen, updateListIfUnmounted: false });
-                if (!sdVal) {
-                    refreshCandidateSelection = null;
-                    setSdView('unmounted');
-                    renderSdUnmountedNotice(listContainer);
-                    updateFilesHeaderActions();
-                    updateSelectionUI();
-                    return;
-                }
-            } else {
-                applySdMountState(null, { gen: statusGen, updateListIfUnmounted: false });
-            }
-        } catch (e) {
-            if (!current()) return { stale: true };
-            applySdMountState(null, { gen: statusGen, updateListIfUnmounted: false });
+        // Directory navigation must not take ownership from an in-flight mount or eject.
+        const mounted = sdMountState.busy ? sdMountState.mounted : await loadStorageStatus(false);
+        if (!current() || mounted === undefined) return { stale: true };
+        if (mounted === false) {
+            refreshCandidateSelection = null;
+            setSdView('unmounted');
+            renderSdUnmountedNotice(listContainer);
+            updateFilesHeaderActions();
+            updateSelectionUI();
+            return;
         }
     }
 
-    const mountEpochAtList = sdMountState.epoch;
+    const { epoch, statusGen } = sdMountState;
     try {
         const result = requireApiSuccess(await api.storageList(targetPath), 'storage.list');
-        if (!current() || sdMountState.epoch !== mountEpochAtList) return { stale: true };
+        if (!current() || sdMountState.epoch !== epoch || sdMountState.statusGen !== statusGen) return { stale: true };
         const entries = (result.data?.entries || []).slice();
         entries.sort((a, b) => {
             if (a.type === 'dir' && b.type !== 'dir') return -1;
@@ -12909,13 +12903,13 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
         renderSdEntries(listContainer, targetPath, entries);
         listContainer.addEventListener('click', handleFileListClick);
     } catch (e) {
-        if (!current() || sdMountState.epoch !== mountEpochAtList) return { stale: true };
+        if (!current() || sdMountState.epoch !== epoch || sdMountState.statusGen !== statusGen) return { stale: true };
         selectedFiles.clear();
         refreshCandidateSelection = null;
         const kind = classifyStorageListError(e, targetPath, sdMountState.mounted);
         setSdView(kind);
         if (kind === 'unmounted') {
-            applySdMountState(false, { force: true, updateListIfUnmounted: false });
+            applySdMountState(false, { updateListIfUnmounted: false });
             renderSdUnmountedNotice(listContainer);
         } else if (kind === 'forbidden') {
             listContainer.innerHTML = `<div class="files-empty"><div class="files-empty-ico"><svg class="i" aria-hidden="true"><use href="#ri-lock-line"/></svg></div><div class="files-empty-title">${escapeHtml(t('filePage.adminRequired'))}</div></div>`;
@@ -13087,25 +13081,18 @@ function closeFileQuickLook({ restoreFocus = true } = {}) {
     }
 }
 
-let storageStatusGeneration = 0;
-async function loadStorageStatus() {
-    const generation = ++storageStatusGeneration;
-    const statusGen = ++sdMountState.statusGen;
-    const sessionToken = filesSessionToken;
-    const pageCurrent = capturePageValidity();
+// A stale read returns undefined. A current but unavailable status is null.
+async function loadStorageStatus(updateListIfUnmounted = true) {
+    const current = beginSdRequest();
+    let mounted = null;
     try {
         const status = requireApiSuccess(await api.storageStatus(), 'storage.status');
-        if (!pageCurrent() || generation !== storageStatusGeneration || sessionToken !== filesSessionToken) return;
-        const sdVal = status.data?.sd?.mounted;
-        if (typeof sdVal === 'boolean') {
-            applySdMountState(sdVal, { gen: statusGen, updateListIfUnmounted: true });
-        } else {
-            applySdMountState(null, { gen: statusGen, updateListIfUnmounted: false });
-        }
-    } catch (e) {
-        if (!pageCurrent() || generation !== storageStatusGeneration || sessionToken !== filesSessionToken) return;
-        applySdMountState(null, { gen: statusGen, updateListIfUnmounted: false });
-    }
+        if (typeof status.data?.sd?.mounted === 'boolean') mounted = status.data.sd.mounted;
+    } catch { /* The file list can still be read when status is unavailable. */ }
+    if (!current()) return;
+    sdMountState.busy = false;
+    applySdMountState(mounted, { updateListIfUnmounted });
+    return mounted;
 }
 
 function updateBreadcrumb(path) {
@@ -18612,7 +18599,14 @@ async function loadOtaPage() {
     const pageCurrent = capturePageValidity();
     clearInterval(refreshInterval);
 
-    // 取消系统页面的订阅
+    // Drop browser continuations on leave. Device-side progress can resume on return.
+    if (typeof router !== 'undefined') router.navigation?.onDispose?.(() => {
+        otaProgressRequest = null;
+        if (otaUpgrade?.mode === 'proxy' || otaUpgrade?.phase === 'reboot') {
+            finishOtaUpgrade(otaUpgrade);
+            otaUpgrade = null;
+        }
+    });
 
     const content = document.getElementById('page-content');
     content.innerHTML = `
@@ -18809,7 +18803,7 @@ function beginOtaUpgrade(mode) {
     rebootCheckInterval = null;
     otaStep = 'idle';
     const retry = document.getElementById('ota-retry-web');
-    if (retry) { retry.hidden = true; retry.onclick = null; }
+    if (retry) { retry.hidden = true; retry.disabled = false; retry.onclick = null; }
     for (const id of ['ota-read-status','ota-outcome']) {
         const el = document.getElementById(id);
         if (el) el.hidden = true;
@@ -18824,8 +18818,16 @@ function finishOtaUpgrade(upgrade) {
     refreshInterval = null;
     clearInterval(rebootCheckInterval);
     rebootCheckInterval = null;
-    upgrade.phase = 'done';
+    if (upgrade) upgrade.phase = 'done';
     otaStep = 'idle';
+}
+
+// After navigation only a successful device start needs to resume on return.
+function handleOtaStartReply(upgrade, phase, pageCurrent, result) {
+    if (otaUpgrade !== upgrade || upgrade?.phase !== phase) return false;
+    if (pageCurrent()) return true;
+    if (result?.code !== 0) finishOtaUpgrade(upgrade);
+    return false;
 }
 
 function showOtaUpgradeFailure(upgrade, spec, title = '') {
@@ -19032,6 +19034,7 @@ async function refreshOtaProgress() {
 
 // 启动 WWW OTA（第二步）
 async function startWwwOta() {
+    const pageCurrent = capturePageValidity();
     const sourceAttempt = otaUpgrade;
     let upgrade = sourceAttempt?.phase !== 'done' ? sourceAttempt : null;
     if (upgrade && (upgrade.mode !== 'device' || upgrade.phase !== 'app')) return;
@@ -19078,7 +19081,7 @@ async function startWwwOta() {
                 skip_verify: upgrade.skipVerify
             }, 'POST');
         }
-        if (otaUpgrade !== upgrade || upgrade.phase !== 'www') return;
+        if (!handleOtaStartReply(upgrade, 'www', pageCurrent, result)) return;
         
         if (result.code !== 0) {
             showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', result, endpoint: isFromSdcard ? 'ota.www.start_sdcard' : 'ota.www.start', write: true });
@@ -19098,8 +19101,9 @@ async function startWwwOta() {
         }
         await refreshOtaProgress();
     } catch (error) {
+        if (!handleOtaStartReply(upgrade, 'www', pageCurrent)) return;
         console.error('Failed to start WWW OTA:', error);
-        if (upgrade) showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', error, endpoint: 'ota.www.start', write: true });
+        showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', error, endpoint: 'ota.www.start', write: true });
     }
 }
 
@@ -19287,12 +19291,10 @@ async function otaFromUrl() {
     try {
         showToast(typeof t === 'function' ? t('toast.twoStepUpgrade') : '开始两步升级：固件 + WebUI', 'info');
         const result = await api.call('ota.upgrade_url', params, 'POST');
-        if (otaUpgrade !== upgrade || upgrade.phase !== 'app') return;
+        if (!handleOtaStartReply(upgrade, 'app', pageCurrent, result)) return;
         
         if (result.code === 0) {
             showToast(typeof t === 'function' ? t('toast.firmwareUpgradeStarted') : '固件升级已启动', 'success');
-            // The device task survives navigation; the next OTA page resumes polling.
-            if (!pageCurrent()) return;
             document.getElementById('ota-state-text').textContent = typeof t === 'function' ? t('otaPage.downloading') : '下载中...';
             // 开始刷新进度
             if (!refreshInterval) {
@@ -19304,6 +19306,7 @@ async function otaFromUrl() {
             showOtaUpgradeFailure(upgrade, { op: 'ota.start', result, endpoint: 'ota.upgrade_url', write: true });
         }
     } catch (error) {
+        if (!handleOtaStartReply(upgrade, 'app', pageCurrent)) return;
         showOtaUpgradeFailure(upgrade, { op: 'ota.start', error, endpoint: 'ota.upgrade_url', write: true });
     }
 }
@@ -19358,11 +19361,10 @@ async function otaFromFile() {
     try {
         showToast(typeof t === 'function' ? t('toast.startingFileUpgrade') : '开始从文件升级固件...', 'info');
         const result = await api.call('ota.upgrade_file', params, 'POST');
-        if (otaUpgrade !== upgrade || upgrade.phase !== 'app') return;
+        if (!handleOtaStartReply(upgrade, 'app', pageCurrent, result)) return;
         
         if (result.code === 0) {
             showToast(typeof t === 'function' ? t('toast.firmwareUpgradeStarted') : '固件升级已启动', 'success');
-            if (!pageCurrent()) return;
             document.getElementById('ota-state-text').textContent = typeof t === 'function' ? t('otaPage.writing') : '写入中...';
             // 开始刷新进度
             if (!refreshInterval) {
@@ -19373,6 +19375,7 @@ async function otaFromFile() {
             showOtaUpgradeFailure(upgrade, { op: 'ota.start', result, endpoint: 'ota.upgrade_file', write: true });
         }
     } catch (error) {
+        if (!handleOtaStartReply(upgrade, 'app', pageCurrent)) return;
         showOtaUpgradeFailure(upgrade, { op: 'ota.start', error, endpoint: 'ota.upgrade_file', write: true });
     }
 }
@@ -19421,6 +19424,7 @@ async function rollbackOta() {
 }
 
 async function abortOta() {
+    const pageCurrent = capturePageValidity();
     const upgrade = otaUpgrade;
     if (upgrade?.mode === 'proxy' || upgrade?.phase === 'reboot' || upgrade?.phase === 'aborting') {
         showToast(t('promptRepair.otaBusy'), 'warning');
@@ -19429,7 +19433,7 @@ async function abortOta() {
     if (!await confirmAction(typeof t === 'function' ? t('ui.confirmAbortUpgrade') : '确认中止当前升级？', { primary: t('ui.abortUpgrade'), tone: 'neutral' })) {
         return;
     }
-    if (otaUpgrade !== upgrade || upgrade?.phase === 'reboot' || upgrade?.phase === 'done') return;
+    if (!pageCurrent() || otaUpgrade !== upgrade || upgrade?.phase === 'reboot' || upgrade?.phase === 'done') return;
     const previousPhase = upgrade?.phase;
     if (upgrade) upgrade.phase = 'aborting';
     
@@ -19441,26 +19445,23 @@ async function abortOta() {
         } else {
             result = await api.call('ota.abort', null, 'POST');
         }
-        if (otaUpgrade !== upgrade) return;
+        if (otaUpgrade !== upgrade || (upgrade && upgrade.phase !== 'aborting')) return;
         
         if (result.code === 0) {
+            finishOtaUpgrade(upgrade);
+            if (!pageCurrent()) return;
             showToast(typeof t === 'function' ? t('toast.upgradeAborted') : '升级已中止', 'info');
-            if (upgrade) finishOtaUpgrade(upgrade);
-            otaStep = 'idle';
-            document.getElementById('ota-progress-section').style.display = 'none';
-            // Finish cleanup before refreshing: the refresh can outlive this
-            // attempt while the user starts another upgrade.
-            clearInterval(refreshInterval);
-            refreshInterval = null;
+            const section = document.getElementById('ota-progress-section');
+            if (section) section.style.display = 'none';
             await refreshOtaInfo();
         } else {
             if (upgrade) upgrade.phase = previousPhase;
-            reportFailure({ op: 'ota.abort', result, write: true });
+            if (pageCurrent()) reportFailure({ op: 'ota.abort', result, write: true });
         }
     } catch (error) {
         if (otaUpgrade !== upgrade || (upgrade && upgrade.phase !== 'aborting')) return;
         if (upgrade) upgrade.phase = previousPhase;
-        reportFailure({ op: 'ota.abort', error: error, write: true });
+        if (pageCurrent()) reportFailure({ op: 'ota.abort', error: error, write: true });
     }
 }
 
@@ -19669,19 +19670,19 @@ async function checkForUpdates() {
         console.log('Checking for updates:', versionUrl);
         
         const response = await fetch(versionUrl, {cache:'no-store'}).catch(() => { throw pageFailure('ota_server_unreachable'); });
-        if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
+        if (isStale()) return;
         if (!response.ok) {
             throw pageFailure('ota_server_http', {status: response.status});
         }
         
         const serverInfo = await response.json().catch(() => { throw pageFailure('ota_server_invalid'); });
-        if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
+        if (isStale()) return;
         console.log('Server version info:', serverInfo);
         
         // 获取当前版本
         if (!currentFirmwareVersion) {
             const localResult = await api.call('ota.version', null, 'GET');
-            if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
+            if (isStale()) return;
             if (localResult && localResult.code === 0 && localResult.data) {
                 currentFirmwareVersion = localResult.data;
             }
@@ -19761,7 +19762,7 @@ async function checkForUpdates() {
         setActionBtnState(checkBtn, 'success');
         
     } catch (error) {
-        if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
+        if (isStale()) return;
         checkBtn?.classList?.add('primary');
         setActionBtnState(checkBtn, 'idle');
         console.error('Check for updates failed:', error);
@@ -19818,15 +19819,19 @@ function renderOtaOutcome(upgrade) {
 }
 
 async function readOtaOutcome() {
-    const upgrade = otaUpgrade;
+    const upgrade = otaUpgrade, page = capturePageValidity();
+    if (upgrade?.phase !== 'done') return;
+    const request = otaProgressRequest = { upgrade };
+    const current = () => page() && otaProgressRequest === request && upgrade === otaUpgrade && upgrade.phase === 'done';
     try {
         const {data} = requireApiSuccess(await api.call('ota.partitions', null, 'GET'), 'ota.partitions');
-        if (upgrade !== otaUpgrade || upgrade.phase !== 'done') return;
+        if (!current()) return;
         const running = data.running?.version || '—';
         const boot = data.boot?.version || '—';
         document.getElementById('ota-message').textContent = t('otaFlow.status', {running, boot});
         if (data.next) displayPartitionsCompact(data);
-    } catch (_) { showToast(t('otaFlow.stateUnknownBody'), 'warning'); }
+    } catch (_) { if (current()) showToast(t('otaFlow.stateUnknownBody'), 'warning'); }
+    finally { if (otaProgressRequest === request) otaProgressRequest = null; }
 }
 
 async function imageHash(bytes) {
@@ -19855,7 +19860,8 @@ async function upgradeViaProxy(serverUrl) {
     const size = document.getElementById('ota-progress-size');
     const message = document.getElementById('ota-message');
     const base = serverUrl.replace(/\/$/, '');
-    const currentPage = capturePageValidity();
+    const page = capturePageValidity();
+    const current = () => page() && otaUpgrade === upgrade;
     const rows = upgrade.rows = ['pending',includeWww ? 'pending' : 'notSelected','notSavedThisTime'];
     const stage = label => {
         stateEl.textContent = t(label);
@@ -19864,7 +19870,7 @@ async function upgradeViaProxy(serverUrl) {
         renderOtaOutcome(upgrade);
     };
     function stop(title, body, check = false) {
-        if (otaUpgrade !== upgrade) return;
+        if (!current()) return;
         if (rows[2] === 'pending') rows[2] = 'notSavedThisTime';
         stage('otaFlow.' + title);
         message.textContent = body;
@@ -19877,6 +19883,7 @@ async function upgradeViaProxy(serverUrl) {
     try {
         stage('otaFlow.preflight');
         const info = requireApiSuccess(await api.call('ota.partitions', null, 'GET'),'ota.partitions').data;
+        if (!current()) return;
         upgrade.direct = info.direct_upload === true;
         upgrade.slot = info.next?.label;
         if (info.reboot_pending) return stop('blocked', t('otaFlow.pendingReboot'), true);
@@ -19886,17 +19893,19 @@ async function upgradeViaProxy(serverUrl) {
             return stop('blocked', t('otaFlow.rescueUnknown'), true);
         const mounted = upgrade.direct ? info.sd_mounted :
             requireApiSuccess(await api.call('storage.status', null, 'GET'),'storage.status').data?.sd?.mounted;
+        if (!current()) return;
         if (typeof mounted !== 'boolean') return stop('blocked', t('otaFlow.sdUnknown'), true);
         if (!mounted) {
             if (!upgrade.direct) return stop('legacySdRequiredTitle',t('otaFlow.legacySdRequiredBody'));
             if (!await confirmAction(t('otaFlow.noCardBody'), {title:t('otaFlow.noCardTitle'),
                 primary:t('otaFlow.continueUpgrade'),trapFocus:true})) return stop('cancelled', t('otaFlow.noChange'));
         }
-        if (upgrade !== otaUpgrade || !currentPage()) { finishOtaUpgrade(upgrade); return; }
+        if (!current()) return;
         backup = upgrade.direct && mounted && includeWww && (document.getElementById('ota-save-backup')?.checked ?? true);
         rows[2] = backup ? 'pending' : !upgrade.direct ? 'legacyBackup' : mounted && includeWww ? 'skippedBackupDone' : 'notSavedThisTime';
         const release = checkedRelease?.url === serverUrl ? checkedRelease.info :
             await (await fetch(base + '/version', {cache:'no-store'})).json();
+        if (!current()) return;
         const valid = (size, sha) => Number.isSafeInteger(size) && size > 0 && size <= 3 * 1024 * 1024 && /^[a-f0-9]{64}$/i.test(sha);
         if (!release.version || !valid(release.size, release.sha256) ||
             (includeWww && !valid(release.www_size, release.www_sha256)))
@@ -19911,38 +19920,44 @@ async function upgradeViaProxy(serverUrl) {
             rows[i] = 'downloading';
             stage(web ? 'otaPage.downloadingWebUI' : 'promptRepair.firmwareDownloading');
             const bytes = await downloadWithProgress(base + (web ? '/www.bin' : '/firmware'), loaded => {
+                if (!current()) return;
                 const value = Math.min(100, Math.round(loaded * 100 / length)) + '%';
                 percent.textContent = bar.style.width = value;
                 size.textContent = `${formatSize(loaded)} / ${formatSize(length)}`;
             },length);
-            if (bytes.byteLength !== length || await imageHash(bytes) !== hashes[i]) {
+            if (!current()) return;
+            const matches = bytes.byteLength === length && await imageHash(bytes) === hashes[i];
+            if (!current()) return;
+            if (!matches) {
                 rows[i] = 'mismatch';
                 return stop('blocked', t('otaFlow.hashMismatch'));
             }
             images.push(bytes);
             rows[i] = 'checked';
         }
-        if (!currentPage()) { finishOtaUpgrade(upgrade); return; }
     } catch (error) {
+        if (!current()) return;
         rows[web ? 1 : 0] = 'notWritten';
         return stop('blocked', t('otaFlow.fetchFailed'));
     }
     return upload(0);
 
     async function retryWeb() {
-        if (otaUpgrade !== upgrade || upgrade.phase !== 'done') return;
+        if (!current() || upgrade.phase !== 'done') return;
+        otaProgressRequest = null;
         upgrade.phase = 'www';
         this.disabled = true;
         try {
             await readOtaTarget(upgrade);
         } catch {
+            if (!current()) return;
             finishOtaUpgrade(upgrade);
             showToast(t('otaFlow.retryCheckFailed'), 'warning');
             return;
         } finally {
-            this.disabled = false;
+            if (current()) this.disabled = false;
         }
-        if (otaUpgrade !== upgrade || !currentPage()) return finishOtaUpgrade(upgrade);
+        if (!current()) return;
         this.hidden = true;
         this.onclick = null;
         document.getElementById('ota-read-status').hidden = true;
@@ -19953,13 +19968,13 @@ async function upgradeViaProxy(serverUrl) {
     async function upload(start) {
         try {
             for (let i = start; i < images.length; i++) {
-                if (upgrade !== otaUpgrade) return;
                 web = i === 1;
                 rows[i] = 'uploading';
                 stage(web ? 'otaPage.uploadingWebUI' : 'otaPage.uploadingFirmware');
                 message.textContent = t('otaFlow.keepPower');
                 const args = upgrade.direct ? 'sha256=' + hashes[i] + (backup && rows[2] !== 'backupFailed' ? '&pair=' + hashes[0] : '') : '';
                 const response = web ? await uploadWwwToDevice(images[i],args) : await uploadFirmwareToDevice(images[i],false,args);
+                if (!current()) return;
                 images[i] = null;
                 rows[i] = 'written';
                 if (response.data.backup === 'failed' || response.data.status === 'partial') rows[2] = 'backupFailed';
@@ -19970,6 +19985,7 @@ async function upgradeViaProxy(serverUrl) {
             }
             await completeOtaUpgrade(upgrade);
         } catch (error) {
+            if (!current()) return;
             const timedOut = error.httpStatus === 408 && error.rawMessage === 'Request body timed out';
             const failed = error.data?.stage;
             const unknown = !timedOut && (error.uncertain || !error.httpStatus || (!failed && error.httpStatus >= 500));
@@ -19982,7 +19998,7 @@ async function upgradeViaProxy(serverUrl) {
             rows[web ? 1 : 0] = unknown ? 'unconfirmed' : beforeWrite ? 'notWritten' : 'failed';
             if (unknown) return stop('stateUnknownTitle', t('otaFlow.stateUnknownBody'), true);
             const interrupted = /^webui_(erase|write|verify|mount|entry)$/.test(failed);
-            if (web && upgrade.direct && currentPage() && (interrupted || beforeWrite)) {
+            if (web && upgrade.direct && (interrupted || beforeWrite)) {
                 const retry = document.getElementById('ota-retry-web');
                 retry.hidden = false;
                 retry.onclick = retryWeb;
