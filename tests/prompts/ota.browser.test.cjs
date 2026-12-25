@@ -361,6 +361,46 @@ for (const language of ['zh-CN', 'en-US']) {
         });
     });
 
+    test(`${language}: late proxy firmware reply cannot start WebUI or reboot after navigation`,async()=>{
+        await otaPage(language,'download-paused',async({page,calls,reached,gate})=>{
+            await reached.promise;
+            const sent=deferred(),reply=deferred();
+            await page.route('**/api/v1/ota/firmware?*',async route=>{
+                sent.resolve();await reply.promise;await route.fulfill({json:{status:'success',flash_written:true}});
+            },{times:1});
+            gate.resolve();
+            await sent.promise;
+            const received=page.waitForResponse('**/api/v1/ota/firmware?*');
+            await leaveOtaPage(page);
+            reply.resolve();
+            await (await received).finished();
+            await returnToOtaPage(page);
+            assert(!calls.some(c=>c.endpoint==='ota/www'||c.endpoint==='system/reboot'));
+            assert(!await page.evaluate(()=>otaUpgrade?.mode==='proxy'));
+        });
+    });
+    test(`${language}: leaving during proxy target check cannot upload or reboot`,async()=>{
+        await otaPage(language,'retry-web',async({page,calls})=>{
+            const retry=page.locator('#ota-retry-web');
+            await retry.waitFor();
+            const held=deferred(),seen=deferred();
+            await page.route('**/api/v1/ota/partitions',async route=>{
+                seen.resolve();await held.promise;await route.fulfill({json:{code:0,data:{sd_busy:true}}});
+            },{times:1});
+            await page.evaluate(()=>{
+                window.oldRetry=document.getElementById('ota-retry-web');
+                window.pendingRetry=oldRetry.onclick();
+            });
+            await seen.promise;
+            await leaveOtaPage(page);
+            const before=calls.length;
+            held.resolve();
+            await page.evaluate(()=>window.pendingRetry);
+            assert(await page.evaluate(()=>oldRetry.disabled));
+            assert.deepEqual(calls.slice(before).map(c=>c.endpoint).filter(e=>e.startsWith('ota/')||e==='system/reboot'),[]);
+            assert(!await page.evaluate(()=>document.body.innerText.includes(t('otaFlow.retryCheckFailed'))));
+        });
+    });
     test(`${language}: retry targets only the failed WebUI and verifies the boot choice`,async()=>{
         await otaPage(language,'retry-web',async({page,calls,state})=>{
             const retry = page.locator('#ota-retry-web');
