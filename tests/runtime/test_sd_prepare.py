@@ -97,8 +97,27 @@ static int ts_storage_write_file(const char *p,const void *b,size_t n){
 '''
 code += sd[sd.index('#define ROOT '):].replace('"/sdcard/"','"card/"')
 code += r"""
-#define fopen(p,m) (assert(pins),fopen(p,m))
-#define rename(a,b) (assert(pins),rename(a,b))
+static int moves,stage_reads;
+static bool short_note,fail_move;
+static FILE *note_file;
+static FILE *backup_open(const char *path,const char *mode){
+    assert(pins);
+    if(*mode=='r'){
+        assert(!strcmp(path,"card/backups/.app.tmp") || !strcmp(path,"card/backups/.www.tmp"));
+        ++stage_reads;
+    }
+    FILE *f=fopen(path,mode);
+    if(!strcmp(path,"card/backups/READY.txt")){assert(moves==2);note_file=f;}
+    return f;
+}
+static int publish_image(const char *from,const char *to){
+    assert(pins && access("card/backups/READY.txt",F_OK) && stage_reads==2);
+    ++moves;
+    return fail_move && moves==2 ? -1 : rename(from,to);
+}
+#define fopen backup_open
+#define fwrite(b,s,n,f) fwrite(b,s,(short_note && (f)==note_file)?1:(n),f)
+#define rename publish_image
 #define unlink(p) (assert(pins),unlink(p))
 #define mkdir(p,m) (assert(pins),mkdir(p,m))
 """
@@ -108,6 +127,7 @@ code += r'''
 #undef unlink
 #undef rename
 #undef fopen
+#undef fwrite
 static int submit(unsigned role,const char *mode,const char *card,bool confirmed){
  cJSON *params=cJSON_CreateObject(),*data=NULL;
  cJSON_AddStringToObject(params,"mode",mode);cJSON_AddStringToObject(params,"card_id",card);
@@ -198,13 +218,24 @@ int main(void){
  assert(ts_ota_backup_image("APP",3,true,pair,pair)==ESP_ERR_INVALID_STATE && !pins);
  in_use=false;
  upgrading=true;
+ assert(!ts_storage_write_file(NEXT_APP,"old",3) && !ts_storage_write_file(NEXT_WWW,"stale",5));
  assert(ts_ota_backup_image("APP",3,true,pair,pair)==ESP_OK && !pins);
- assert(access(READY,F_OK)!=0);
+ assert(access(READY,F_OK)!=0 && access(NEXT_WWW,F_OK)!=0 && exact(NEXT_APP,"APP"));
  assert(ts_ota_backup_image("WWW",3,false,pair,web)==ESP_OK);
  assert(!pins && !access(READY,F_OK)&&exact(BACKUPS "/www.bin","WWW"));
+ assert(moves==2 && stage_reads==2);
+ moves=stage_reads=0;
  assert(ts_ota_backup_image("bad",3,true,pair,pair)==ESP_OK);
  assert(ts_ota_backup_image("NEW",3,false,pair,web)!=ESP_OK);
  assert(!pins && !access(READY,F_OK)&&exact(BACKUPS "/TianShanOS.bin","APP")&&exact(BACKUPS "/www.bin","WWW"));
+ assert(!moves);
+ /* A failed second rename or marker write must never advertise a complete set. */
+ for(int fault=0;fault<3;fault++){
+    moves=stage_reads=0;note_file=NULL;fail_move=fault==0;short_note=fault==1;
+    assert(!ts_ota_backup_image("APP",3,true,pair,pair));
+    assert((ts_ota_backup_image("WWW",3,false,pair,web)==ESP_OK)==(fault==2));
+    assert(!pins && moves==2 && stage_reads==2 && (access(READY,F_OK)==0)==(fault==2));
+ }
  assert(exact("card/recovery/manifest.json","old"));
  upgrading=false;remount_failed=true;assert(!submit(4,"format",id,true)&&formats==1&&!strcmp(current.reason,"mount_failed"));
  puts("PASS SD: roles, consent, card identity, directories only, occupancy, add-only, conflicts, pair integrity, remount");

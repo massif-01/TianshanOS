@@ -259,11 +259,11 @@ esp_err_t ts_ota_abort(void)
     if (job == TS_OTA_JOB_UPLOAD && s_upload_handle) {
         esp_ota_abort(s_upload_handle);
         s_upload_handle = 0;
-        ts_ota_release(TS_OTA_JOB_UPLOAD);
     }
 
     ota_set_state(TS_OTA_STATE_IDLE, "已中止");
     s_error = TS_OTA_ERR_ABORTED;
+    if (job == TS_OTA_JOB_UPLOAD) ts_ota_release(job);
     
     xSemaphoreGive(s_ota_mutex);
     
@@ -400,9 +400,11 @@ static esp_err_t upload_begin(size_t total_size)
 
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
 
-    // Get next update partition
+    s_total_size = total_size;
+    s_received_size = 0;
     s_upload_partition = esp_ota_get_next_update_partition(NULL);
     if (!s_upload_partition) {
+        ota_set_error(TS_OTA_ERR_NO_PARTITION, "没有可用的 OTA 分区");
         xSemaphoreGive(s_ota_mutex);
         ESP_LOGE(TAG, "No OTA partition available");
         return ESP_ERR_NOT_FOUND;
@@ -412,6 +414,7 @@ static esp_err_t upload_begin(size_t total_size)
              s_upload_partition->label, s_upload_partition->size / 1024);
 
     if (!total_size || total_size > s_upload_partition->size) {
+        ota_set_error(TS_OTA_ERR_INVALID_PARAM, "固件大小无效");
         xSemaphoreGive(s_ota_mutex);
         return ESP_ERR_INVALID_SIZE;
     }
@@ -419,15 +422,13 @@ static esp_err_t upload_begin(size_t total_size)
     // Begin OTA
     ret = esp_ota_begin(s_upload_partition, OTA_WITH_SEQUENTIAL_WRITES, &s_upload_handle);
     if (ret != ESP_OK) {
+        ota_set_error(TS_OTA_ERR_WRITE_FAILED, "无法开始写入固件");
         xSemaphoreGive(s_ota_mutex);
         ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(ret));
         return ret;
     }
 
-    s_total_size = total_size;
-    s_received_size = 0;
     s_error = TS_OTA_ERR_NONE;
-    
     ota_set_state(TS_OTA_STATE_WRITING, "正在写入固件...");
     
     xSemaphoreGive(s_ota_mutex);
@@ -548,7 +549,10 @@ esp_err_t ts_ota_flash_image(const void *data, size_t size, const char **stage)
     if (ts_ota_job() != TS_OTA_JOB_BROWSER) return ESP_ERR_INVALID_STATE;
     *stage = "firmware_begin";
     uint8_t *chunk = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!chunk) return ESP_ERR_NO_MEM;
+    if (!chunk) {
+        ts_ota_set_error(TS_OTA_ERR_INTERNAL, "内存不足");
+        return ESP_ERR_NO_MEM;
+    }
     esp_err_t ret = upload_begin(size);
     if (ret == ESP_OK) {
         *stage = "firmware_write";
@@ -606,13 +610,8 @@ static void ota_set_state(ts_ota_state_t state, const char *msg)
 
 static void ota_set_error(ts_ota_error_t error, const char *msg)
 {
-    s_state = TS_OTA_STATE_ERROR;
+    ota_set_state(TS_OTA_STATE_ERROR, msg);
     s_error = error;
-    if (msg) {
-        strncpy(s_status_msg, msg, sizeof(s_status_msg) - 1);
-        s_status_msg[sizeof(s_status_msg) - 1] = '\0';
-    }
-    
     // Post event
     ts_event_post(TS_EVENT_BASE_OTA, TS_EVENT_OTA_FAILED, &error, sizeof(error), 0);
 }
@@ -642,15 +641,11 @@ void ts_ota_update_progress(ts_ota_state_t state, size_t received, size_t total,
     
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
     
-    s_state = state;
+    ota_set_state(state, msg);
+    if (state == TS_OTA_STATE_DOWNLOADING && !received) s_error = TS_OTA_ERR_NONE;
     s_received_size = received;
     s_total_size = total;
-    
-    if (msg) {
-        strncpy(s_status_msg, msg, sizeof(s_status_msg) - 1);
-        s_status_msg[sizeof(s_status_msg) - 1] = '\0';
-    }
-    
+
     xSemaphoreGive(s_ota_mutex);
     
     // Notify via callback and event
@@ -663,14 +658,8 @@ void ts_ota_set_error(ts_ota_error_t error, const char *msg)
     
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
     
-    s_state = TS_OTA_STATE_ERROR;
+    ota_set_state(TS_OTA_STATE_ERROR, msg);
     s_error = error;
-    
-    if (msg) {
-        strncpy(s_status_msg, msg, sizeof(s_status_msg) - 1);
-        s_status_msg[sizeof(s_status_msg) - 1] = '\0';
-    }
-    
     xSemaphoreGive(s_ota_mutex);
     
     // Post event
@@ -687,14 +676,9 @@ void ts_ota_set_completed(const char *msg)
     
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
     
-    s_state = TS_OTA_STATE_PENDING_REBOOT;
+    ota_set_state(TS_OTA_STATE_PENDING_REBOOT, msg);
     s_error = TS_OTA_ERR_NONE;
-    
-    if (msg) {
-        strncpy(s_status_msg, msg, sizeof(s_status_msg) - 1);
-        s_status_msg[sizeof(s_status_msg) - 1] = '\0';
-    }
-    
+
     xSemaphoreGive(s_ota_mutex);
     
     // Post event

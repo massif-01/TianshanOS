@@ -21,8 +21,6 @@
 
 static const char *TAG = "ts_ota_sdcard";
 
-// OTA task handle
-static TaskHandle_t s_ota_task_handle = NULL;
 static ts_ota_config_t s_ota_config;
 static char *s_ota_url = NULL;
 
@@ -38,7 +36,6 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
         return ESP_ERR_INVALID_ARG;
     }
 
-    /* Acquire before stat and transfer ownership to the worker on success. */
     // Check if file exists
     struct stat st;
     if (stat(config->url, &st) != 0) {
@@ -66,14 +63,14 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
     memcpy(&s_ota_config, config, sizeof(ts_ota_config_t));
     s_ota_config.url = s_ota_url;
     
-    // Create OTA task
+    ts_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0, "正在读取固件文件...");
     BaseType_t ret = xTaskCreate(
         sdcard_ota_task,
         "ota_sdcard",
         CONFIG_TS_OTA_TASK_STACK_SIZE,
         NULL,
         CONFIG_TS_OTA_TASK_PRIORITY,
-        &s_ota_task_handle
+        NULL
     );
 
     if (ret != pdPASS) {
@@ -81,6 +78,7 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
         free(s_ota_url);
         s_ota_url = NULL;
         s_ota_config.url = NULL;
+        ts_ota_set_error(TS_OTA_ERR_INTERNAL, "无法启动固件升级");
         ts_ota_release(TS_OTA_JOB_SD);
         return ESP_ERR_NO_MEM;
     }
@@ -328,9 +326,6 @@ static void sdcard_ota_task(void *arg)
     
     ESP_LOGI(TAG, "Starting SD Card OTA from: %s", s_ota_config.url);
 
-    // Update global state - starting
-    ts_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0, "正在读取固件文件...");
-
     // Post start event
     ts_event_post(TS_EVENT_BASE_OTA, TS_EVENT_OTA_STARTED, NULL, 0, 0);
 
@@ -554,7 +549,6 @@ cleanup:
         s_ota_config.progress_cb(&progress, s_ota_config.user_data);
     }
 
-    s_ota_task_handle = NULL;
     if (s_ota_url) {
         free(s_ota_url);
         s_ota_url = NULL;

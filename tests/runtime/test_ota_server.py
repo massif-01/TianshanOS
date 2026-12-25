@@ -54,10 +54,14 @@ static bool s_www_ota_running, s_www_ota_abort_requested;
 #include <sys/stat.h>
 bool ts_ota_claim(ts_ota_job_t job){if(s_www_ota_running)return false;s_www_ota_running=true;return true;}
 void ts_ota_release(ts_ota_job_t job){assert(job==TS_OTA_JOB_WWW);s_www_ota_running=false;}
-static unsigned www_task_starts;
+static unsigned www_task_starts, www_initializations;
+static void www_ota_update_progress(ts_ota_state_t state,size_t received,size_t total,const char *msg){
+    assert(s_www_ota_running && state==TS_OTA_STATE_DOWNLOADING && !received && !total);
+    ++www_initializations;
+}
 #define pdPASS 1
 /* Capture task creation without running the downloader. */
-#define xTaskCreate(...) (++www_task_starts, pdPASS)
+#define xTaskCreate(...) (assert(www_initializations==www_task_starts+1), ++www_task_starts, pdPASS)
 esp_err_t ts_ota_www_init(void) { return ESP_OK; }
 '''
 www_source = Path('components/ts_ota/src/ts_ota_www.c')

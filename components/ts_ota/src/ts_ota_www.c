@@ -67,30 +67,15 @@ esp_err_t ts_ota_www_init(void)
  */
 static void www_ota_update_progress(ts_ota_state_t state, size_t received, size_t total, const char *msg)
 {
-    if (xSemaphoreTake(s_www_progress_mutex, portMAX_DELAY) == pdTRUE) {
-        s_www_progress.state = state;
-        s_www_progress.received_size = received;
-        s_www_progress.total_size = total;
-        if (total > 0) {
-            s_www_progress.progress_percent = (received * 100) / total;
-        } else {
-            s_www_progress.progress_percent = 0;
-        }
-        snprintf(s_www_progress.status_msg, sizeof(s_www_progress.status_msg), "%s", msg ? msg : "");
-        xSemaphoreGive(s_www_progress_mutex);
-    }
-    
-    // Call user callback if set
-    if (s_www_config.progress_cb) {
-        ts_ota_progress_t progress = {
-            .state = state,
-            .received_size = received,
-            .total_size = total,
-            .progress_percent = (total > 0) ? (received * 100 / total) : 0,
-        };
-        snprintf(progress.status_msg, sizeof(progress.status_msg), "%s", msg ? msg : "");
-        s_www_config.progress_cb(&progress, s_www_config.user_data);
-    }
+    ts_ota_progress_t progress = {
+        .state = state, .received_size = received, .total_size = total,
+        .progress_percent = total ? received * 100 / total : 0,
+    };
+    snprintf(progress.status_msg, sizeof(progress.status_msg), "%s", msg ? msg : "");
+    xSemaphoreTake(s_www_progress_mutex, portMAX_DELAY);
+    s_www_progress = progress;
+    xSemaphoreGive(s_www_progress_mutex);
+    if (s_www_config.progress_cb) s_www_config.progress_cb(&progress, s_www_config.user_data);
 }
 
 /**
@@ -119,7 +104,7 @@ esp_err_t ts_ota_www_abort(void)
 {
     if (!s_www_progress_mutex) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_www_progress_mutex, portMAX_DELAY);
-    bool allowed = ts_ota_job() == TS_OTA_JOB_WWW && s_www_progress.state == TS_OTA_STATE_DOWNLOADING;
+    bool allowed = ts_ota_www_is_running() && s_www_progress.state == TS_OTA_STATE_DOWNLOADING;
     if (allowed) s_www_ota_abort_requested = true;
     xSemaphoreGive(s_www_progress_mutex);
     return allowed ? ESP_OK : ESP_ERR_INVALID_STATE;
@@ -146,9 +131,10 @@ static esp_err_t start_www(const char *source, bool from_sdcard, bool skip_cert_
     s_www_config.skip_cert_verify = skip_cert_verify;
     s_www_config.progress_cb = cb;
     s_www_config.user_data = user;
-    /* The worker owns the OTA job even if it finishes before
-     * xTaskCreate returns. The default task stack stays in internal RAM. */
+    www_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0,
+                            from_sdcard ? "正在读取 WebUI 文件..." : "正在连接服务器...");
     if (xTaskCreate(www_ota_task, "ota_www", 8192, NULL, 5, NULL) != pdPASS) {
+        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "无法启动 WebUI 升级");
         ts_ota_release(TS_OTA_JOB_WWW);
         return ESP_ERR_NO_MEM;
     }
@@ -227,7 +213,6 @@ static esp_err_t install_www(const uint8_t *image, size_t size, const char **sta
         size = (size_t)st.st_size;
     } else if (!image) {
         *stage = "webui_download";
-        www_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0, "正在连接服务器...");
         ret = open_download(&client, &size);
         if (ret != ESP_OK) goto cleanup;
     }
@@ -330,35 +315,19 @@ static void www_ota_task(void *arg)
     vTaskDelete(NULL);
 }
 
-static esp_err_t install_file(const char *path, ts_ota_progress_cb_t cb, void *user)
-{
-    if (!path || !*path || !strncmp(path, "/www/", 5) || strlen(path) > TS_OTA_WWW_URL_MAX_LEN) return ESP_ERR_INVALID_ARG;
-    esp_err_t ret = ts_ota_www_init();
-    if (ret == ESP_OK) {
-        const char *stage;
-        s_www_ota_abort_requested = false;
-        strcpy(s_www_config.url, path);
-        s_www_config.from_sdcard = true;
-        s_www_config.progress_cb = cb;
-        s_www_config.user_data = user;
-        ret = install_www(NULL, 0, &stage);
-    }
-    return ret;
-}
-
 /* Boot recovery already owns the job and holds the card. */
 esp_err_t ts_ota_www_restore_file(const char *path)
 {
     if (ts_ota_job() != TS_OTA_JOB_RECOVERY) return ESP_ERR_INVALID_STATE;
-    return install_file(path, NULL, NULL);
-}
-
-esp_err_t ts_ota_www_flash_file_sync(const char *path, ts_ota_progress_cb_t cb, void *user)
-{
-    if (!ts_ota_claim(TS_OTA_JOB_WWW)) return ESP_ERR_INVALID_STATE;
-    esp_err_t ret = install_file(path, cb, user);
-    ts_ota_release(TS_OTA_JOB_WWW);
-    return ret;
+    if (!path || !*path || !strncmp(path, "/www/", 5) || strlen(path) > TS_OTA_WWW_URL_MAX_LEN) return ESP_ERR_INVALID_ARG;
+    esp_err_t ret = ts_ota_www_init();
+    if (ret != ESP_OK) return ret;
+    const char *stage;
+    s_www_ota_abort_requested = false;
+    strcpy(s_www_config.url, path);
+    s_www_config.from_sdcard = true;
+    s_www_config.progress_cb = NULL;
+    return install_www(NULL, 0, &stage);
 }
 
 esp_err_t ts_ota_www_flash_image(const void *data, size_t size, const char **stage)

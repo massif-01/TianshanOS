@@ -1,6 +1,6 @@
 """Exercise the shared WebUI installer with a RAM partition and simulated sources."""
 from pathlib import Path
-from test_console_lifecycle import body, run_native
+from test_console_lifecycle import IDF, body, run_native
 
 www = Path('components/ts_ota/src/ts_ota_www.c')
 code = r'''
@@ -10,6 +10,9 @@ code = r'''
 #include <string.h>
 #include <sys/stat.h>
 #include "ts_ota.h"
+#include "cJSON.h"
+typedef cJSON *ts_api_result_t;
+#define ts_api_result_ok(r,d) (*(r)=(d))
 #define ESP_ERR_INVALID_RESPONSE 0x108
 #define ESP_LOGE(...) ((void)0)
 #define WWW_FLASH_BUFFER_SIZE 4096
@@ -27,8 +30,15 @@ static bool mounted=true,s_www_ota_abort_requested,chunked,updating;
 static bool ts_www_begin_update(void){assert(!updating);updating=true;return true;}
 static void ts_www_end_update(void){assert(updating);updating=false;}
 static size_t sent,events,erasures;
-static ts_ota_state_t outcome;
-static struct { bool from_sdcard;char url[256];ts_ota_progress_cb_t progress_cb;void *user_data; } s_www_config={false,"image.bin"};
+static ts_ota_progress_t s_www_progress;
+#define outcome s_www_progress.state
+#define s_www_progress_mutex 1
+#define pdTRUE 1
+#define pdPASS 1
+#define xSemaphoreTake(a,b) pdTRUE
+#define xSemaphoreGive(a) ((void)0)
+#define vTaskDelete(t) ((void)0)
+static struct { bool from_sdcard;char url[TS_OTA_WWW_URL_MAX_LEN+1];bool skip_cert_verify;ts_ota_progress_cb_t progress_cb;void *user_data; } s_www_config={false,"image.bin"};
 static ts_ota_job_t job;
 ts_ota_job_t ts_ota_job(void){return job;}
 esp_err_t ts_ota_www_init(void){return ESP_OK;}
@@ -72,13 +82,47 @@ static int esp_http_client_read(void *c,char *dest,size_t n){
 }
 #define esp_http_client_is_complete_data_received(c) (sent==sizeof source)
 #define esp_http_client_cleanup(c) ((void)0)
-static void www_ota_update_progress(ts_ota_state_t state,size_t done,size_t size,const char *msg){outcome=state;}
+static void check_status(bool running);
+bool ts_ota_claim(ts_ota_job_t owner){assert(!job);job=owner;return true;}
+void ts_ota_release(ts_ota_job_t owner){
+    assert(job==owner && (outcome==TS_OTA_STATE_ERROR || outcome==TS_OTA_STATE_PENDING_REBOOT));
+    check_status(false);
+    job=TS_OTA_JOB_NONE;
+}
+static bool create_fail;
+static int create_worker(void (*fn)(void*)){
+    ts_ota_progress_t p;
+    assert(!ts_ota_www_get_progress(&p) && p.state==TS_OTA_STATE_DOWNLOADING);
+    assert(!p.received_size && !p.total_size && !p.progress_percent && !p.error);
+    check_status(true);
+    if(create_fail)return 0;
+    fn(NULL);return pdPASS;
+}
+#define xTaskCreate(fn,...) create_worker(fn)
 '''
-code += body(www,'remount_www') + body(www,'install_www') + body(www,'install_file') + body(www,'ts_ota_www_restore_file')
+for name in ('www_ota_update_progress','ts_ota_www_get_progress','remount_www','install_www',
+             'www_ota_task','start_www','ts_ota_www_restore_file'):
+    code += body(www,name)
+code += body('components/ts_api/src/ts_api_ota.c','api_ota_www_progress')
 code += r'''
+static void check_status(bool running){
+    cJSON *data=NULL;
+    assert(!api_ota_www_progress(NULL,&data));
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(data,"running"))==running);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(data,"can_abort"))==(outcome==TS_OTA_STATE_DOWNLOADING));
+    cJSON_Delete(data);
+}
 int main(void){
     for(unsigned i=0;i<sizeof source;i++)source[i]=(uint8_t)(i*13);
     FILE *f=fopen("image.bin","wb");assert(f && fwrite(source,1,sizeof source,f)==sizeof source && !fclose(f));
+    for(int sd=0;sd<2;sd++){
+        s_www_progress=(ts_ota_progress_t){.state=TS_OTA_STATE_ERROR,.error=TS_OTA_ERR_INTERNAL,
+            .total_size=8,.received_size=4,.progress_percent=50};
+        create_fail=true;
+        assert(start_www("image.bin",sd,false,NULL,NULL)==ESP_ERR_NO_MEM && !job && outcome==TS_OTA_STATE_ERROR);
+        create_fail=false;
+        assert(!start_www("image.bin",sd,false,NULL,NULL) && !job && outcome==TS_OTA_STATE_PENDING_REBOOT);
+    }
     const char *names[]={NULL,"webui_unmount","webui_erase","webui_write","webui_verify","webui_mount","webui_entry","webui_transfer"};
     for(int mode=0;mode<4;mode++){
         s_www_config.from_sdcard=mode==1;
@@ -107,4 +151,4 @@ int main(void){
     puts("PASS WebUI installer: browser, SD, boot recovery, HTTP, chunked, short transfer, detach/write/verify/remount errors");
 }
 '''
-run_native(code,extra_include_dirs=[Path('components/ts_ota/include'),Path('components/ts_core/ts_event/include')])
+run_native(code,[IDF/'components/json/cJSON/cJSON.c'],extra_include_dirs=[Path('components/ts_ota/include'),Path('components/ts_core/ts_event/include')])

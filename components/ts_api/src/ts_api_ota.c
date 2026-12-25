@@ -837,9 +837,10 @@ static esp_err_t api_ota_www_progress(const cJSON *params, ts_api_result_t *resu
     cJSON_AddNumberToObject(json, "total", progress.total_size);
     cJSON_AddNumberToObject(json, "percent", progress.progress_percent);
     cJSON_AddStringToObject(json, "message", progress.status_msg);
-    bool running = ts_ota_www_is_running();
-    cJSON_AddBoolToObject(json, "running", running);
-    cJSON_AddBoolToObject(json, "can_abort", running && progress.state == TS_OTA_STATE_DOWNLOADING);
+    /* All three fields describe the same progress sample. */
+    bool downloading = progress.state == TS_OTA_STATE_DOWNLOADING;
+    cJSON_AddBoolToObject(json, "running", downloading || progress.state == TS_OTA_STATE_WRITING);
+    cJSON_AddBoolToObject(json, "can_abort", downloading);
 
     ts_api_result_ok(result, json);
     return ESP_OK;

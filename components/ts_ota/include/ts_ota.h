@@ -469,21 +469,6 @@ esp_err_t ts_ota_www_start_sdcard(const char *filepath,
                                    void *user_data);
 
 /**
- * @brief Synchronously flash WWW partition from a local file
- *
- * This call only returns ESP_OK after the file has been written to the www
- * partition and the WebUI OTA progress state is pending reboot.
- *
- * @param filepath Path to www.bin file
- * @param progress_cb Progress callback (optional)
- * @param user_data User data for callback
- * @return ESP_OK when the partition write has completed successfully
- */
-esp_err_t ts_ota_www_flash_file_sync(const char *filepath,
-                                      ts_ota_progress_cb_t progress_cb,
-                                      void *user_data);
-
-/**
  * @brief Abort WWW partition OTA
  * @return ESP_OK on success
  */
@@ -554,19 +539,6 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
  */
 esp_err_t ts_ota_create_recovery_manifest(const char *version, bool force);
 
-/**
- * @brief Write recovery manifest from files currently in /sdcard/recovery
- *
- * Browser-proxy OTA uses this to keep recovery files as cached artifacts
- * without arming boot-time recovery.
- *
- * @param include_www Include /sdcard/recovery/www.bin in the manifest
- * @param force Force recovery regardless of version when armed
- * @param armed Allow boot-time recovery to consume this manifest
- * @return ESP_OK on success
- */
-esp_err_t ts_ota_write_recovery_manifest_from_files(bool include_www, bool force, bool armed);
-
 // ============================================================================
 //                    Unified Download API (Recovery Directory Mode)
 // ============================================================================
@@ -574,8 +546,7 @@ esp_err_t ts_ota_write_recovery_manifest_from_files(bool include_www, bool force
 /**
  * @brief Download firmware from URL to recovery directory
  *
- * All OTA sources (HTTPS/HTTP) use this unified download API.
- * Files are saved to /sdcard/recovery/ then flashed using sd card OTA.
+ * Only explicit recovery downloads use /sdcard/recovery/.
  *
  * @param url Firmware download URL (http:// or https://)
  * @param skip_cert_verify Skip SSL certificate verification
@@ -587,20 +558,6 @@ esp_err_t ts_ota_write_recovery_manifest_from_files(bool include_www, bool force
 esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
                                     ts_ota_progress_cb_t progress_cb, void *user_data,
                                     bool auto_flash);
-
-/**
- * @brief Save uploaded firmware/www data to recovery directory
- *
- * Legacy recovery staging only. Data is saved to /sdcard/recovery/
- * then optionally flashed.
- *
- * @param data Binary data
- * @param len Data length
- * @param is_firmware true for firmware, false for www
- * @param auto_flash Automatically flash after saving
- * @return ESP_OK on success
- */
-esp_err_t ts_ota_save_upload(const void *data, size_t len, bool is_firmware, bool auto_flash);
 
 /**
  * @brief Flash firmware from recovery directory
