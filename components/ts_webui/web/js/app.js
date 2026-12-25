@@ -18818,8 +18818,16 @@ function finishOtaUpgrade(upgrade) {
     refreshInterval = null;
     clearInterval(rebootCheckInterval);
     rebootCheckInterval = null;
-    upgrade.phase = 'done';
+    if (upgrade) upgrade.phase = 'done';
     otaStep = 'idle';
+}
+
+// After navigation only a successful device start needs to resume on return.
+function handleOtaStartReply(upgrade, phase, pageCurrent, result) {
+    if (otaUpgrade !== upgrade || upgrade?.phase !== phase) return false;
+    if (pageCurrent()) return true;
+    if (result?.code !== 0) finishOtaUpgrade(upgrade);
+    return false;
 }
 
 function showOtaUpgradeFailure(upgrade, spec, title = '') {
@@ -19073,7 +19081,7 @@ async function startWwwOta() {
                 skip_verify: upgrade.skipVerify
             }, 'POST');
         }
-        if (!pageCurrent() || otaUpgrade !== upgrade || upgrade.phase !== 'www') return;
+        if (!handleOtaStartReply(upgrade, 'www', pageCurrent, result)) return;
         
         if (result.code !== 0) {
             showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', result, endpoint: isFromSdcard ? 'ota.www.start_sdcard' : 'ota.www.start', write: true });
@@ -19093,9 +19101,9 @@ async function startWwwOta() {
         }
         await refreshOtaProgress();
     } catch (error) {
-        if (!pageCurrent() || otaUpgrade !== upgrade || upgrade?.phase !== 'www') return;
+        if (!handleOtaStartReply(upgrade, 'www', pageCurrent)) return;
         console.error('Failed to start WWW OTA:', error);
-        if (upgrade) showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', error, endpoint: 'ota.www.start', write: true });
+        showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', error, endpoint: 'ota.www.start', write: true });
     }
 }
 
@@ -19283,7 +19291,7 @@ async function otaFromUrl() {
     try {
         showToast(typeof t === 'function' ? t('toast.twoStepUpgrade') : '开始两步升级：固件 + WebUI', 'info');
         const result = await api.call('ota.upgrade_url', params, 'POST');
-        if (!pageCurrent() || otaUpgrade !== upgrade || upgrade.phase !== 'app') return;
+        if (!handleOtaStartReply(upgrade, 'app', pageCurrent, result)) return;
         
         if (result.code === 0) {
             showToast(typeof t === 'function' ? t('toast.firmwareUpgradeStarted') : '固件升级已启动', 'success');
@@ -19298,7 +19306,8 @@ async function otaFromUrl() {
             showOtaUpgradeFailure(upgrade, { op: 'ota.start', result, endpoint: 'ota.upgrade_url', write: true });
         }
     } catch (error) {
-        if (pageCurrent()) showOtaUpgradeFailure(upgrade, { op: 'ota.start', error, endpoint: 'ota.upgrade_url', write: true });
+        if (!handleOtaStartReply(upgrade, 'app', pageCurrent)) return;
+        showOtaUpgradeFailure(upgrade, { op: 'ota.start', error, endpoint: 'ota.upgrade_url', write: true });
     }
 }
 
@@ -19352,7 +19361,7 @@ async function otaFromFile() {
     try {
         showToast(typeof t === 'function' ? t('toast.startingFileUpgrade') : '开始从文件升级固件...', 'info');
         const result = await api.call('ota.upgrade_file', params, 'POST');
-        if (!pageCurrent() || otaUpgrade !== upgrade || upgrade.phase !== 'app') return;
+        if (!handleOtaStartReply(upgrade, 'app', pageCurrent, result)) return;
         
         if (result.code === 0) {
             showToast(typeof t === 'function' ? t('toast.firmwareUpgradeStarted') : '固件升级已启动', 'success');
@@ -19366,7 +19375,8 @@ async function otaFromFile() {
             showOtaUpgradeFailure(upgrade, { op: 'ota.start', result, endpoint: 'ota.upgrade_file', write: true });
         }
     } catch (error) {
-        if (pageCurrent()) showOtaUpgradeFailure(upgrade, { op: 'ota.start', error, endpoint: 'ota.upgrade_file', write: true });
+        if (!handleOtaStartReply(upgrade, 'app', pageCurrent)) return;
+        showOtaUpgradeFailure(upgrade, { op: 'ota.start', error, endpoint: 'ota.upgrade_file', write: true });
     }
 }
 
@@ -19414,6 +19424,7 @@ async function rollbackOta() {
 }
 
 async function abortOta() {
+    const pageCurrent = capturePageValidity();
     const upgrade = otaUpgrade;
     if (upgrade?.mode === 'proxy' || upgrade?.phase === 'reboot' || upgrade?.phase === 'aborting') {
         showToast(t('promptRepair.otaBusy'), 'warning');
@@ -19422,7 +19433,7 @@ async function abortOta() {
     if (!await confirmAction(typeof t === 'function' ? t('ui.confirmAbortUpgrade') : '确认中止当前升级？', { primary: t('ui.abortUpgrade'), tone: 'neutral' })) {
         return;
     }
-    if (otaUpgrade !== upgrade || upgrade?.phase === 'reboot' || upgrade?.phase === 'done') return;
+    if (!pageCurrent() || otaUpgrade !== upgrade || upgrade?.phase === 'reboot' || upgrade?.phase === 'done') return;
     const previousPhase = upgrade?.phase;
     if (upgrade) upgrade.phase = 'aborting';
     
@@ -19434,26 +19445,23 @@ async function abortOta() {
         } else {
             result = await api.call('ota.abort', null, 'POST');
         }
-        if (otaUpgrade !== upgrade) return;
+        if (otaUpgrade !== upgrade || (upgrade && upgrade.phase !== 'aborting')) return;
         
         if (result.code === 0) {
+            finishOtaUpgrade(upgrade);
+            if (!pageCurrent()) return;
             showToast(typeof t === 'function' ? t('toast.upgradeAborted') : '升级已中止', 'info');
-            if (upgrade) finishOtaUpgrade(upgrade);
-            otaStep = 'idle';
-            document.getElementById('ota-progress-section').style.display = 'none';
-            // Finish cleanup before refreshing: the refresh can outlive this
-            // attempt while the user starts another upgrade.
-            clearInterval(refreshInterval);
-            refreshInterval = null;
+            const section = document.getElementById('ota-progress-section');
+            if (section) section.style.display = 'none';
             await refreshOtaInfo();
         } else {
             if (upgrade) upgrade.phase = previousPhase;
-            reportFailure({ op: 'ota.abort', result, write: true });
+            if (pageCurrent()) reportFailure({ op: 'ota.abort', result, write: true });
         }
     } catch (error) {
         if (otaUpgrade !== upgrade || (upgrade && upgrade.phase !== 'aborting')) return;
         if (upgrade) upgrade.phase = previousPhase;
-        reportFailure({ op: 'ota.abort', error: error, write: true });
+        if (pageCurrent()) reportFailure({ op: 'ota.abort', error: error, write: true });
     }
 }
 

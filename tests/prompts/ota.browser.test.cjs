@@ -230,6 +230,30 @@ for (const language of ['zh-CN', 'en-US']) {
         });
     });
 
+    test(`${language}: a failed start after navigation silently releases the next upgrade`, async () => {
+        await otaPage(language, 'manual-start-failure', async ({page, calls, gate, reached}) => {
+            await manualInput(page, 'URL', false);
+            await page.route('**/api/v1/ota/upgrade_url', async route => {
+                reached.resolve();
+                await gate.promise;
+                await route.fulfill({json:{code:7, message:'Start refused'}});
+            }, {times:1});
+            await page.evaluate(() => { window.otaTestStart = otaFromUrl(); });
+            await reached.promise;
+            await leaveOtaPage(page);
+            await page.evaluate(() => { window.otaToasts = []; showToast = text => otaToasts.push(text); });
+            gate.resolve();
+            await page.evaluate(() => window.otaTestStart);
+            assert.deepEqual(await page.evaluate(() => otaToasts), []);
+            await returnToOtaPage(page);
+            assert.equal(await page.evaluate(() => otaUpgrade.phase), 'done');
+            await manualInput(page, 'URL', false);
+            await page.evaluate(() => otaFromUrl());
+            assert.equal(calls.filter(c => c.endpoint === 'ota/upgrade_url').length, 1);
+            assert.equal(await page.evaluate(() => otaUpgrade.phase), 'app');
+        });
+    });
+
     for (const source of ['URL', 'SD card']) for (const includeWww of [true, false]) {
         test(`${language}: ${source} acknowledgement after navigation resumes ${includeWww ? 'both images' : 'firmware-only'}`, async () => {
             await otaPage(language, 'manual-ack-navigation', async ({page, calls, state, gate, reached}) => {
