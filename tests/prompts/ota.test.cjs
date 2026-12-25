@@ -575,7 +575,7 @@ test('SD card OTA skips factory images when selecting firmware from a directory'
     assert.equal(paths.www, '/sdcard/www.bin');
 });
 
-for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','timeout','pending-recovery','wrong-size','unknown-recovery','web-erase','web-timeout','web-busy','locked','recovery_pending','recovery_unknown','pending-boot']) {
+for (const option of ['no-card','cancel','skip','bad-hash','partial','backup-failed','no-boot','timeout','pending-recovery','wrong-size','unknown-recovery','web-erase','web-timeout','web-busy','locked','recovery_pending','recovery_unknown','pending-boot']) {
     test('proxy upgrade: '+option, async()=>{
         const d=await device();
         const {state,h}=d;
@@ -608,6 +608,7 @@ for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','
                 if (!app && option==='web-erase')return answer({error:'ESP_FAIL',stage:'webui_erase'},500);
                 if (app) state.firmwareWritten=true;
                 else state.wwwWritten=true;
+                if(option==='backup-failed'&&app)return answer({status:'success',flash_written:true,backup:'failed'});
                 if(option==='partial'&&app)return answer({status:'partial',flash_written:true,backup:'failed'},409);
                 return answer({status:'success',flash_written:true,backup:url.includes('pair=')?app?'staged':'saved':'skipped'});
             }
@@ -634,8 +635,11 @@ for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','
                 const text=h.el('ota-message').textContent;
                 assert(text.includes(state.next.version)&&text.includes(h.ctx.t('otaFlow.webui_erase')),text);
             }
-            if(option==='partial')assert.equal(h.run('otaUpgrade.rows[2]'),'backupFailed');
+            if(option==='partial'||option==='backup-failed'){
+                assert.equal(h.run('otaUpgrade.rows[2]'),'backupFailed');
+                assert(uploads[0].includes('auto_reboot=false') && !uploads[1].includes('pair='));
+            }
         }
-        assert.equal(d.count('system.reboot'),['skip','partial','no-card'].includes(option)?1:0);
+        assert.equal(d.count('system.reboot'),['skip','partial','backup-failed','no-card'].includes(option)?1:0);
     });
 }

@@ -62,8 +62,6 @@ static int esp_ota_abort(esp_ota_handle_t h) {assert(h);++flash_aborts;return ES
 static void esp_restart(void) {++restarts;}
 bool ts_ota_https_is_running(void) {return https_running;}
 void ts_ota_abort_https(void) {++https_aborts;}
-esp_err_t ts_ota_start_https(const ts_ota_config_t *config) {(void)config;assert(false);return ESP_FAIL;}
-esp_err_t ts_ota_download_firmware(const char *url,bool skip,ts_ota_progress_cb_t cb,void *ctx,bool reboot) {(void)url;(void)skip;(void)cb;(void)ctx;(void)reboot;assert(false);return ESP_FAIL;}
 static void event_pause(int event) {if(event==TS_EVENT_OTA_COMPLETED)maybe_pause(PAUSE_COMPLETED);}
 struct sd_job {void (*fn)(void *);void *arg;};
 static void sd_proxy(void *p) {struct sd_job job=*(struct sd_job*)p;free(p);maybe_pause(PAUSE_QUEUED);job.fn(job.arg);}
@@ -82,15 +80,35 @@ for name in ['ota_set_error','upload_begin','upload_write','upload_end','upload_
              'ts_ota_upload_begin','ts_ota_upload_write','ts_ota_upload_end','ts_ota_upload_abort','ts_ota_flash_image']:
     code+=function(CORE,name)
 sd=Path(SD).read_text()
-code+=sd[sd.index('static TaskHandle_t s_ota_task_handle'):sd.index('// Forward declarations')]
+code+=sd[sd.index('static ts_ota_config_t s_ota_config'):sd.index('// Forward declarations')]
 code+='#define xTaskCreate create_sd_task\n'+function(SD,'ts_ota_start_sdcard')+'\n#undef xTaskCreate\n'
 code+=function(SD,'ts_ota_sdcard_is_running')
+download=Path('components/ts_ota/src/ts_ota_download.c')
+source=download.read_text()
+code+=source[source.index('/* Download context */'):source.index('/* Forward declarations */')]
+code+=r"""
+#define OTA_STRDUP strdup
+#define OTA_FREE free
+#define RECOVERY_FIRMWARE "normal.bin"
+#define ensure_recovery_dir() ESP_OK
+static bool s_ota_abort_requested;
+static int fail_create(void) {
+    ts_ota_progress_t p;
+    assert(!ts_ota_get_progress(&p) && p.state==TS_OTA_STATE_DOWNLOADING);
+    assert(!p.error && !p.total_size && !p.received_size && !p.progress_percent);
+    return pdFALSE;
+}
+#define xTaskCreate(...) fail_create()
+"""
+code+=function('components/ts_ota/src/ts_ota_https.c','ts_ota_start_https')
+code+=function(download,'ts_ota_download_firmware')
+code+='#undef xTaskCreate\n'
 for name in ['parse_version','ts_ota_compare_versions','ts_ota_start']:
     code+=function('components/ts_ota/src/ts_ota_version.c',name)
 code+='#define fopen local_open\n'+function(SD,'sdcard_ota_task')+'\n#undef fopen\n'
 for name in ['ts_api_result_init','ts_api_result_free','ts_api_result_ok','ts_api_result_error']:
     code+=function('components/ts_api/src/ts_api.c',name)
-for name in ['api_ota_start_file','api_ota_abort']:
+for name in ['api_ota_start_file','api_ota_abort','api_ota_progress']:
     code+=function('components/ts_api/src/ts_api_ota.c',name)
 code+=r'''
 static uint8_t firmware[1536];
@@ -99,7 +117,7 @@ static void make_firmware(void) {
     memcpy(firmware,&header,sizeof(header));memcpy(firmware+sizeof(header),&segment,sizeof(segment));memcpy(firmware+sizeof(header)+sizeof(segment),&app,sizeof(app));FILE *f=fopen("normal.bin","wb");assert(f);assert(fwrite(firmware,1,sizeof(firmware),f)==sizeof(firmware));assert(!fclose(f));
 }
 static void reset_fixture(void) {
-    assert(ts_ota_job()==TS_OTA_JOB_NONE&&!s_ota_task_handle&&!s_ota_url);s_state=TS_OTA_STATE_IDLE;s_error=TS_OTA_ERR_NONE;s_total_size=s_received_size=0;strcpy(s_status_msg,"idle");s_upload_handle=0;https_running=false;https_aborts=flash_aborts=restarts=boot_choices=begin_calls=end_calls=0;written_size=0;pause_stage=PAUSE_NONE;pause_once=false;finish_before_create_returns=false;
+    assert(ts_ota_job()==TS_OTA_JOB_NONE&&!s_ota_url);s_state=TS_OTA_STATE_IDLE;s_error=TS_OTA_ERR_NONE;s_total_size=s_received_size=0;strcpy(s_status_msg,"idle");s_upload_handle=0;https_running=false;https_aborts=flash_aborts=restarts=boot_choices=begin_calls=end_calls=0;written_size=0;pause_stage=PAUSE_NONE;pause_once=false;finish_before_create_returns=false;
     for(int i=0;i<0x060a;i++)ota_events[i]=0;
 }
 static void refused_without_mutation(void) {
@@ -108,7 +126,7 @@ static void refused_without_mutation(void) {
     assert(after.state==before.state&&after.error==before.error&&after.total_size==before.total_size&&after.received_size==before.received_size&&!strcmp(after.status_msg,message));for(int i=0;i<0x060a;i++)assert(ota_events[i]==events[i]);assert(!flash_aborts&&!https_aborts);
 }
 static void start_from_api(void) {cJSON *params=cJSON_Parse("{\"file\":\"normal.bin\",\"no_reboot\":true}");ts_api_result_t r={0};assert(api_ota_start_file(params,&r)==ESP_OK&&r.code==TS_API_OK&&cJSON_IsTrue(cJSON_GetObjectItem(r.data,"started")));cJSON_Delete(params);ts_api_result_free(&r);}
-static void complete_worker(void) {join_tasks();assert(ts_ota_job()==TS_OTA_JOB_NONE&&!s_ota_task_handle&&!s_ota_url&&s_ota_config.url==NULL);assert(s_state==TS_OTA_STATE_PENDING_REBOOT&&s_error==TS_OTA_ERR_NONE);assert(begin_calls==1&&end_calls==1&&boot_choices==1&&!flash_aborts&&written_size==sizeof(firmware)&&!memcmp(written_bytes,firmware,sizeof(firmware)));assert(!ota_events[TS_EVENT_OTA_ABORTED]);}
+static void complete_worker(void) {join_tasks();assert(ts_ota_job()==TS_OTA_JOB_NONE&&!s_ota_url&&s_ota_config.url==NULL);assert(s_state==TS_OTA_STATE_PENDING_REBOOT&&s_error==TS_OTA_ERR_NONE);assert(begin_calls==1&&end_calls==1&&boot_choices==1&&!flash_aborts&&written_size==sizeof(firmware)&&!memcmp(written_bytes,firmware,sizeof(firmware)));assert(!ota_events[TS_EVENT_OTA_ABORTED]);}
 int main(void) {
     ts_ota_set_completed("recovery");
     assert(ts_ota_reboot_pending() && !ts_ota_claim(TS_OTA_JOB_SD));
@@ -126,7 +144,10 @@ int main(void) {
     ts_ota_release(TS_OTA_JOB_BROWSER);
     reset_fixture();
     assert(ts_ota_upload_begin(0)==ESP_ERR_INVALID_SIZE && ts_ota_job()==TS_OTA_JOB_NONE);
+    assert(ts_ota_upload_begin(0)==ESP_ERR_INVALID_SIZE && !ts_ota_job());
+    assert(s_state==TS_OTA_STATE_ERROR && s_error==TS_OTA_ERR_INVALID_PARAM);
     assert(ts_ota_upload_begin(sizeof firmware)==ESP_OK && !ts_ota_claim(TS_OTA_JOB_BROWSER));
+    assert(!s_error && !s_received_size && s_total_size==sizeof firmware);
     assert(ts_ota_upload_end(false)==ESP_ERR_INVALID_SIZE && ts_ota_job()==TS_OTA_JOB_UPLOAD);
     assert(ts_ota_upload_write(firmware,sizeof firmware)==ESP_OK);
     assert(ts_ota_upload_end(false)==ESP_OK && ts_ota_job()==TS_OTA_JOB_NONE && boot_choices==1);
@@ -147,10 +168,29 @@ int main(void) {
     assert(!strcmp(step,"firmware_verify") && s_error==TS_OTA_ERR_VERIFY_FAILED && !boot_choices);
     assert(ts_ota_job()==TS_OTA_JOB_BROWSER);
     ts_ota_release(TS_OTA_JOB_BROWSER);verify_error=false;
-    for(int stage=PAUSE_QUEUED;stage<=PAUSE_COMPLETED;stage++) {
-        reset_fixture();pause_stage=stage;pause_once=true;start_from_api();assert(xSemaphoreTake(paused,portMAX_DELAY));assert(ts_ota_sdcard_is_running() && inhibited);assert(!ts_ota_claim(TS_OTA_JOB_BROWSER));refused_without_mutation();xSemaphoreGive(resume_worker);complete_worker();assert(!restarts && !inhibited);refused_without_mutation();
+    /* A new job must replace the last error before its worker can run. */
+    for(int src=0;src<2;src++){
+        reset_fixture();s_total_size=80;s_received_size=30;
+        ts_ota_set_error(TS_OTA_ERR_VERIFY_FAILED,"old");
+        ts_ota_config_t cfg={.source=src?TS_OTA_SOURCE_HTTPS:TS_OTA_SOURCE_DOWNLOAD,.url="https://example.test/app.bin"};
+        assert(ts_ota_start(&cfg)==ESP_ERR_NO_MEM && !ts_ota_job() && !inhibited);
+        assert(s_state==TS_OTA_STATE_ERROR && s_error==TS_OTA_ERR_INTERNAL);
     }
-    reset_fixture();fail_next_create=true;ts_ota_config_t config={.source=TS_OTA_SOURCE_SDCARD,.url="normal.bin",.auto_reboot=false};assert(ts_ota_start(&config)==ESP_ERR_NO_MEM&&!inhibited&&ts_ota_job()==TS_OTA_JOB_NONE&&!s_ota_url&&!s_ota_config.url);start_from_api();complete_worker();assert(!restarts && !inhibited);
+    for(int stage=PAUSE_QUEUED;stage<=PAUSE_COMPLETED;stage++) {
+        reset_fixture();pause_stage=stage;pause_once=true;
+        ts_ota_update_progress(TS_OTA_STATE_WRITING,30,80,"previous");
+        ts_ota_set_error(TS_OTA_ERR_VERIFY_FAILED,"old");
+        start_from_api();assert(xSemaphoreTake(paused,portMAX_DELAY));
+        if(stage==PAUSE_QUEUED){
+            ts_api_result_t r={0};
+            assert(!api_ota_progress(NULL,&r) && s_error==TS_OTA_ERR_NONE);
+            assert(!strcmp(cJSON_GetObjectItem(r.data,"state")->valuestring,"downloading"));
+            assert(!cJSON_GetObjectItem(r.data,"percent")->valueint && !s_total_size && !s_received_size);
+            ts_api_result_free(&r);
+        }
+        assert(ts_ota_sdcard_is_running() && inhibited);assert(!ts_ota_claim(TS_OTA_JOB_BROWSER));refused_without_mutation();xSemaphoreGive(resume_worker);complete_worker();assert(!restarts && !inhibited);refused_without_mutation();
+    }
+    reset_fixture();fail_next_create=true;ts_ota_config_t config={.source=TS_OTA_SOURCE_SDCARD,.url="normal.bin",.auto_reboot=false};assert(ts_ota_start(&config)==ESP_ERR_NO_MEM&&!inhibited&&ts_ota_job()==TS_OTA_JOB_NONE&&!s_ota_url&&!s_ota_config.url);assert(s_state==TS_OTA_STATE_ERROR&&s_error==TS_OTA_ERR_INTERNAL);start_from_api();complete_worker();assert(!restarts && !inhibited);
     /* A fast worker may finish before xTaskCreate returns. It must stay stopped. */
     reset_fixture();finish_before_create_returns=true;start_from_api();complete_worker();assert(!restarts && !inhibited);
     /* The original CLI-style auto_reboot choice is unchanged after rejection. */

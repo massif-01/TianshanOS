@@ -65,6 +65,9 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
     if (!ts_storage_sd_pin()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = ESP_FAIL;
     if (mkdir(BACKUPS, 0755) && errno != EEXIST) goto done;
+    /* The app request starts a pair. Its companion still needs NEXT_APP. */
+    if (firmware) unlink(NEXT_APP);
+    unlink(NEXT_WWW);
     const char *path = firmware ? NEXT_APP : NEXT_WWW;
     FILE *file = fopen(path, "wb");
     if (!file) goto done;
@@ -81,9 +84,9 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
         goto done;
     }
     if (!backup_matches(NEXT_APP, pair) || !backup_matches(NEXT_WWW, sha256)) goto done;
-    if (!remove_previous(READY) || !remove_previous(BACKUPS "/TianShanOS.bin") ||
-        !remove_previous(BACKUPS "/www.bin") || rename(NEXT_APP, BACKUPS "/TianShanOS.bin") ||
-        rename(NEXT_WWW, BACKUPS "/www.bin")) goto done;
+    if (!remove_previous(READY)) goto done;
+    if (!remove_previous(BACKUPS "/TianShanOS.bin") || rename(NEXT_APP, BACKUPS "/TianShanOS.bin")) goto done;
+    if (!remove_previous(BACKUPS "/www.bin") || rename(NEXT_WWW, BACKUPS "/www.bin")) goto done;
     char note[640];
     int count = snprintf(note, sizeof(note),
         "RM-01 | 配套备份已完成 / Complete backup\r\nTianShanOS.bin  %s\r\nwww.bin  %s\r\n"
@@ -92,14 +95,12 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
         "Power off. On a computer, move old images and manifest.json out of recovery. "
         "Copy both files above into recovery, insert the card and power on. Keep power connected. "
         "After recovery, power off to read recovery/RESULT.txt.\r\n", pair, sha256);
-    if (count > 0 && count < sizeof(note)) {
-        FILE *ready = fopen(READY, "wb");
-        if (ready) {
-            bool complete = fwrite(note, 1, count, ready) == (size_t)count;
-            if (!fclose(ready) && complete) ret = ESP_OK;
-            else unlink(READY);
-        }
-    }
+    if (count <= 0 || count >= sizeof(note)) goto done;
+    FILE *ready = fopen(READY, "wb");
+    if (!ready) goto done;
+    bool complete = fwrite(note, 1, count, ready) == (size_t)count;
+    if (fclose(ready) || !complete) unlink(READY);
+    else ret = ESP_OK;
 done:
     if (ret != ESP_OK) {
         unlink(NEXT_APP);
@@ -135,7 +136,6 @@ typedef struct {
     size_t total_size;              // 总大小
     size_t received_size;           // 已接收大小
     bool abort_requested;           // 中止标志
-    TaskHandle_t task_handle;       // 任务句柄
     bool is_firmware;               // 是否是固件（vs www）
 } download_ctx_t;
 
@@ -232,9 +232,10 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
     }
     
     if (!ts_ota_claim(TS_OTA_JOB_DOWNLOAD)) return ESP_ERR_INVALID_STATE;
-    // 确保 recovery 目录存在
+    ts_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0, "正在准备下载...");
     esp_err_t ret = ensure_recovery_dir();
     if (ret != ESP_OK) {
+        ts_ota_set_error(TS_OTA_ERR_WRITE_FAILED, "无法创建恢复目录");
         ts_ota_release(TS_OTA_JOB_DOWNLOAD);
         return ret;
     }
@@ -244,6 +245,7 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
     
     s_download_ctx.url = OTA_MALLOC(strlen(url) + 1);
     if (!s_download_ctx.url) {
+        ts_ota_set_error(TS_OTA_ERR_INTERNAL, "内存不足");
         ts_ota_release(TS_OTA_JOB_DOWNLOAD);
         return ESP_ERR_NO_MEM;
     }
@@ -262,75 +264,18 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
         8192,
         (void *)(auto_flash ? 1 : 0),  // 传递 auto_flash 标志
         5,
-        &s_download_ctx.task_handle
+        NULL
     );
     
     if (xret != pdPASS) {
         OTA_FREE(s_download_ctx.url);
         s_download_ctx.url = NULL;
+        ts_ota_set_error(TS_OTA_ERR_INTERNAL, "无法启动固件下载");
         ts_ota_release(TS_OTA_JOB_DOWNLOAD);
         return ESP_ERR_NO_MEM;
     }
     
     return ESP_OK;
-}
-
-/* Legacy callers may stage an upload in recovery before starting an SD job. */
-esp_err_t ts_ota_save_upload(const void *data, size_t len, bool is_firmware, bool auto_flash)
-{
-    if (!data || !len) return ESP_ERR_INVALID_ARG;
-    if (!ts_ota_claim(TS_OTA_JOB_DOWNLOAD))
-        return ESP_ERR_INVALID_STATE;
-
-    const char *path = is_firmware ? RECOVERY_FIRMWARE : RECOVERY_WWW;
-    esp_err_t ret = ensure_recovery_dir();
-    if (ret == ESP_OK) {
-        ts_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, len, "正在保存上传文件...");
-        ret = ts_storage_write_file(path, data, len);
-        if (ret != ESP_OK) ts_ota_set_error(TS_OTA_ERR_WRITE_FAILED, "保存文件失败");
-    }
-    if (ret == ESP_OK && is_firmware) {
-        char version[64] = {0};
-        ret = verify_firmware_file(path, version, sizeof(version));
-        if (ret != ESP_OK) unlink(path);
-        else if (auto_flash && create_manifest_file(version, NULL, true, true) != ESP_OK)
-            ESP_LOGW(TAG, "Could not save recovery manifest");
-    }
-    if (ret == ESP_OK) ts_ota_update_progress(TS_OTA_STATE_IDLE, len, len, "文件保存完成");
-    ts_ota_release(TS_OTA_JOB_DOWNLOAD);
-    if (ret != ESP_OK || !auto_flash) return ret;
-    return is_firmware ? ts_ota_flash_from_recovery(true) : ts_ota_www_from_recovery();
-}
-
-esp_err_t ts_ota_write_recovery_manifest_from_files(bool include_www, bool force, bool armed)
-{
-    esp_err_t ret = ensure_recovery_dir();
-    if (ret != ESP_OK) {
-        return ret;
-    }
-
-    char version[64] = {0};
-    ret = read_firmware_file_version(RECOVERY_FIRMWARE, version, sizeof(version));
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Recovery firmware is not valid for manifest: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    const char *www_name = "";
-    if (include_www) {
-        struct stat st;
-        if (stat(RECOVERY_WWW, &st) != 0) {
-            ESP_LOGE(TAG, "Recovery www not found for manifest: %s", RECOVERY_WWW);
-            return ESP_ERR_NOT_FOUND;
-        }
-        if (st.st_size <= 0) {
-            ESP_LOGE(TAG, "Recovery www is empty");
-            return ESP_ERR_INVALID_SIZE;
-        }
-        www_name = "www.bin";
-    }
-
-    return create_manifest_file(version, www_name, force, armed);
 }
 
 /**
@@ -459,8 +404,6 @@ static void download_task(void *arg)
     ESP_LOGI(TAG, "Download task started: %s -> %s", 
              s_download_ctx.url, s_download_ctx.dest_path);
     
-    // 更新状态
-    ts_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0, "正在连接服务器...");
     ts_event_post(TS_EVENT_BASE_OTA, TS_EVENT_OTA_STARTED, NULL, 0, 0);
     
     // 下载文件
@@ -498,9 +441,8 @@ static void download_task(void *arg)
 cleanup:
     OTA_FREE(s_download_ctx.url);
     s_download_ctx.url = NULL;
-    s_download_ctx.task_handle = NULL;
     ts_ota_release(TS_OTA_JOB_DOWNLOAD);
-    /* The next worker claims SD OTA normally. Keep the card in use across handoff. */
+    /* The SD worker claims its own job. */
     if (auto_flash && ret == ESP_OK && ts_ota_flash_from_recovery(true) != ESP_OK)
         ESP_LOGE(TAG, "Auto-flash could not start");
     vTaskDelete(NULL);
@@ -748,7 +690,9 @@ static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path,
     
     // 下载失败，删除部分文件
     unlink(dest_path);
-    return (ret == ESP_OK) ? ESP_FAIL : ret;
+    if (ret != ESP_OK) return ret;
+    ts_ota_set_error(TS_OTA_ERR_DOWNLOAD_FAILED, "下载中断");
+    return ESP_FAIL;
 }
 
 static esp_err_t read_firmware_file_version(const char *path, char *version, size_t version_len)

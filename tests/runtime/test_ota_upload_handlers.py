@@ -25,7 +25,8 @@ static bool locked;
 #define ts_maintenance_locked() locked
 static bool busy,no_reboot,send_failure,deny_auth,cache_failure,backup,card,conflict,hash_valid;
 static ts_ota_job_t job;
-bool ts_ota_reboot_pending(void){return false;}
+static bool pending;
+bool ts_ota_reboot_pending(void){return pending;}
 static unsigned installs,reboots,status,checks,backups;
 static esp_err_t install_result;
 static char response[512];
@@ -49,9 +50,9 @@ static bool ts_storage_sd_mounted(void){return card;}
 const char *ts_ota_recovery_notice(void){return conflict?"armed_or_bare":NULL;}
 static esp_err_t ts_http_send_error(ts_http_request_t *r,int code,const char *why){(void)r;status=code;snprintf(response,sizeof(response),"%s",why);return ESP_OK;}
 static esp_err_t ts_http_send_json(ts_http_request_t *r,int code,const char *json){(void)r;status=code;snprintf(response,sizeof(response),"%s",json);return send_failure?ESP_FAIL:ESP_OK;}
-static void schedule_reboot_after_response(uint32_t delay){assert(delay==2000);reboots++;}
+static void schedule_reboot_after_response(uint32_t delay){assert(delay==2000 && !job && status==200 && !send_failure);reboots++;}
 esp_err_t ts_ota_flash_image(const void *bytes,size_t n,const char **stage){
- assert(bytes&&n==1024);*stage="firmware_write";installs++;return install_result;
+ assert(bytes&&n==1024);*stage="firmware_write";installs++;pending=install_result==ESP_OK;return install_result;
 }
 esp_err_t ts_ota_www_flash_image(const void *bytes,size_t n,const char **stage){
  assert(bytes&&n==1024);*stage="webui_write";installs++;return install_result;
@@ -66,7 +67,7 @@ for name in ['is_binary_upload_complete','ota_upload_reply','ota_firmware_upload
 code+=r"""
 static void check(bool ok,const char *why){checks++;if(!ok){fprintf(stderr,"FAIL %s HTTP %u\n",why,status);abort();}}
 static void reset(void){
- busy=no_reboot=send_failure=deny_auth=cache_failure=backup=card=conflict=locked=false;
+ pending=busy=no_reboot=send_failure=deny_auth=cache_failure=backup=card=conflict=locked=false;
  hash_valid=true;installs=reboots=status=backups=0;install_result=ESP_OK;response[0]=0;
  check(!job,"gate released on every exit");
 }
@@ -86,7 +87,14 @@ int main(void){
   const esp_err_t faults[]={ESP_ERR_OTA_VALIDATE_FAILED,ESP_ERR_INVALID_SIZE,ESP_ERR_INVALID_STATE,ESP_FAIL};
   for(unsigned i=0;i<4;i++){reset();backup=card=true;install_result=faults[i];handlers[k](&req,NULL);check(status==(i<2?400:i==2?409:500)&&installs==1&&!backups&&!reboots&&strstr(response,k?"webui_write":"firmware_write"),"SDK fault with real stage");}
   reset();card=backup=no_reboot=true;handlers[k](&req,NULL);check(status==200&&installs==1&&backups==1&&!reboots&&strstr(response,k?"saved":"staged"),"pair backup");
-  reset();backup=cache_failure=true;handlers[k](&req,NULL);check(status==409&&installs==1&&!reboots&&strstr(response,"partial")&&strstr(response,"\"flash_written\":true"),"lost card after flash");
+  for(unsigned manual=0;manual<2;manual++){
+   reset();backup=cache_failure=true;no_reboot=manual;card=manual;pending=k && manual;
+   handlers[k](&req,NULL);
+   check(status==200 && installs==1 && backups==1 && reboots==(!k&&!manual) && !job,"backup failure respects reboot request");
+   check(strstr(response,!k||manual?"\"reboot_pending\":true":"\"reboot_pending\":false"),"actual boot choice");
+   check(strstr(response,"\"flash_written\":true") && strstr(response,"\"backup\":\"failed\"") && !strstr(response,"\"error\""),"separate flash and backup results");
+  }
+  reset();backup=cache_failure=send_failure=true;check(handlers[k](&req,NULL)==ESP_FAIL&&!reboots&&!job,"partial response lost");
   reset();send_failure=true;check(handlers[k](&req,NULL)==ESP_FAIL&&installs==1&&!reboots,"lost HTTP acknowledgement cannot auto-reboot");
  }
  reset();bytes[0]=0;handlers[0](&req,NULL);check(status==400&&!installs,"invalid app");

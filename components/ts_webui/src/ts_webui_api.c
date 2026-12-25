@@ -680,16 +680,13 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
     if (got_pair == ESP_OK)
         backup = ts_ota_backup_image(req->body, req->body_len, firmware, pair, sha) == ESP_OK ?
                  (firmware ? "staged" : "saved") : "failed";
-    bool partial = !strcmp(backup, "failed");
     snprintf(json, sizeof(json),
-        "{\"status\":\"%s\",\"size\":%u,\"flash_written\":true,\"backup\":\"%s\","
-        "\"reboot_pending\":%s,\"auto_reboot_requested\":%s%s}",
-        partial ? "partial" : "success", (unsigned)req->body_len, backup,
-        firmware ? "true" : "false", auto_reboot ? "true" : "false",
-        partial ? ",\"error\":\"backup_failed\"" : "");
-    ret = ts_http_send_json(req, partial ? 409 : 200, json);
+        "{\"status\":\"success\",\"size\":%u,\"flash_written\":true,\"backup\":\"%s\","
+        "\"reboot_pending\":%s,\"auto_reboot_requested\":%s}",
+        (unsigned)req->body_len, backup, ts_ota_reboot_pending() ? "true" : "false", auto_reboot ? "true" : "false");
+    ret = ts_http_send_json(req, 200, json);
     ts_ota_release(job);
-    if (ret == ESP_OK && auto_reboot && !partial) schedule_reboot_after_response(OTA_UPLOAD_REBOOT_DELAY_MS);
+    if (ret == ESP_OK && auto_reboot) schedule_reboot_after_response(OTA_UPLOAD_REBOOT_DELAY_MS);
     return ret;
 }
 
