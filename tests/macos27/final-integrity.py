@@ -19,6 +19,6 @@ with tempfile.TemporaryDirectory(prefix='macos27-rollback-') as temp:
  subprocess.run(['git','apply',str((base/'rollback-visual.patch').resolve())],cwd=temp,check=True)
  restored={p:sha(Path(temp)/p)==frozen[p] for p in allowed};assert all(restored.values())
  (base/'rollback-proof.json').write_text(json.dumps({'status':'PASS','method':'git apply --check in actual checkout; actual reverse apply ONLY in disposable copy, then compare baseline SHA-256','restored':restored},indent=2))
-manifest=json.loads(Path('docs/macos27/reference/manifest.json').read_text());assert all(sha(p)==h for p,h in manifest.items())
+manifest=json.loads(Path('docs/design/macos27/reference/manifest.json').read_text());assert all(sha(p)==h for p,h in manifest.items())
 config=json.loads((base/'final-configuration.json').read_text());assert all(sha(p)==h for p,h in config['files'].items())
 print(json.dumps({**identity,'referenceHashes':'PASS','finalConfiguration':'PASS','rollback':'PASS'}))

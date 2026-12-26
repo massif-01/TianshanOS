@@ -4,7 +4,7 @@ import gzip, hashlib, importlib.util, json, os, pathlib
 root=pathlib.Path(__file__).resolve().parents[2]
 build=pathlib.Path(os.environ['V3_BUILD']);web=build/'esp-idf/ts_webui/web_optimized'
 staged=web.parent/'web_spiffs'
-doc=root/'docs/repair/xterm-local'
+doc=root/'tests/fixtures/repair/xterm-local'
 records=json.loads((doc/'vendor.json').read_text());report=[]
 for r in records:
  rel='vendor/xterm/'+r['file'];source=(root/'components/ts_webui/web'/rel).read_bytes();actual=(web/rel).read_bytes()

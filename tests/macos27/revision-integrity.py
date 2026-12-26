@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix='macos27-revision-rollback-') as tmp:
     restored={p:sha(Path(tmp)/p)==frozen[p] for p in allowed}
     assert all(restored.values())
 identity['rollback']={'status':'PASS','actualApply':'disposable copy only','restored':restored}
-manifest=json.loads(Path('docs/macos27/reference/manifest.json').read_text())
+manifest=json.loads(Path('docs/design/macos27/reference/manifest.json').read_text())
 assert all(sha(p)==h for p,h in manifest.items())
 identity['approvedReferenceHashes']='PASS'
 identity['buildFixAuthorization']='User explicitly approved the proposed two-line minifier correction on 2026-09-29.'

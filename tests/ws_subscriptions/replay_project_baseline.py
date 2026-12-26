@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Replay frozen pre-v3 product source; no checkout or mutation of working source."""
 import hashlib,json,os,pathlib,shutil,subprocess,tarfile,tempfile
-root=pathlib.Path(__file__).resolve().parents[2];doc=root/'docs/repair/ws-project-v3'
+root=pathlib.Path(__file__).resolve().parents[2];doc=root/'tests/fixtures/repair/ws-project-v3'
 with tempfile.TemporaryDirectory(prefix='ts-v3-baseline-') as name:
  dst=pathlib.Path(name)
  with tarfile.open(doc/'baseline.tar.gz') as t:t.extractall(dst,filter='data')

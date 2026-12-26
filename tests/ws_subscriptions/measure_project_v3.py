@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Use the actual fixed-SDK compile commands; no target execution."""
 import os,json,pathlib,shlex,subprocess,tarfile,tempfile
-root=pathlib.Path(__file__).resolve().parents[2];build=pathlib.Path(os.environ.get('V3_BUILD','/tmp/tianshan-project-v3-build/build'));doc=root/'docs/repair/ws-project-v3'
+root=pathlib.Path(__file__).resolve().parents[2];build=pathlib.Path(os.environ.get('V3_BUILD','/tmp/tianshan-project-v3-build/build'));doc=root/'tests/fixtures/repair/ws-project-v3'
 commands=json.loads((build/'compile_commands.json').read_text());result={}
 with tempfile.TemporaryDirectory(prefix='ts-v3-size-') as d:
  temp=pathlib.Path(d)

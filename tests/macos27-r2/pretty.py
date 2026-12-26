@@ -29,7 +29,8 @@ class P(HTMLParser):
     def handle_charref(s,n): s.pending+=f'&#{n};'
 FULL='--full-svg' in sys.argv
 name=sys.argv[1]
-src=open(f'/Users/massif/TianshanOS/docs/macos27/design-system/boards/{name}.html',encoding='utf-8').read()
+from pathlib import Path
+src=open(Path(__file__).resolve().parents[2] / f'docs/design/macos27/design-system/boards/{name}.html',encoding='utf-8').read()
 src=re.sub(r'<svg viewBox="0 -760[^>]*>.*?</svg>','<svg WORDMARK/>',src,flags=re.S)
 p=P(); p.feed(src); p.flush()
 lines=p.out; out=[]; i=0

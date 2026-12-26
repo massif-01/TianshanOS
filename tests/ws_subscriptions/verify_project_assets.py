@@ -2,7 +2,7 @@
 """Verify final optimized/gzip files and reproduce SPIFFS with the fixed SDK."""
 import gzip,hashlib,json,os,pathlib,re,subprocess,sys
 root=pathlib.Path(__file__).resolve().parents[2]
-build=pathlib.Path(os.environ.get('V3_BUILD','/tmp/tianshan-project-v3-build/build'));web=build/'esp-idf/ts_webui/web_optimized';src=root/'components/ts_webui/web';doc=pathlib.Path(os.environ.get('V3_RESULTS',str(root/'docs/repair/ws-project-v3')))
+build=pathlib.Path(os.environ.get('V3_BUILD','/tmp/tianshan-project-v3-build/build'));web=build/'esp-idf/ts_webui/web_optimized';src=root/'components/ts_webui/web';doc=pathlib.Path(os.environ.get('V3_RESULTS',str(root/'tests/fixtures/repair/ws-project-v3')))
 sys.path.insert(0,str(root/'tools/ci'))
 from check_web_artifacts import check_image
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
